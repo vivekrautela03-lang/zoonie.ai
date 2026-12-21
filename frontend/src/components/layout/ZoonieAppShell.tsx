@@ -64,6 +64,7 @@ const NAV_GROUPS: Array<{
     id: ActiveSection;
     label: string;
     badge?: string;
+    desktopOnly?: boolean;
     icon: React.ComponentType<{ className?: string }>;
   }>;
 }> = [
@@ -71,9 +72,9 @@ const NAV_GROUPS: Array<{
     title: "Studios",
     items: [
       { id: "chat", label: "Chat", icon: MessageSquare },
-      { id: "code", label: "Code Studio", badge: "Agent", icon: Code2 },
-      { id: "images", label: "Image Studio", badge: "Free", icon: ImageIcon },
-      { id: "videos", label: "Video Studio", badge: "Free", icon: Film },
+      { id: "code", label: "Code Studio", badge: "Agent", desktopOnly: true, icon: Code2 },
+      { id: "images", label: "Image Studio", badge: "Free", desktopOnly: true, icon: ImageIcon },
+      { id: "videos", label: "Video Studio", badge: "Free", desktopOnly: true, icon: Film },
     ],
   },
   {
@@ -162,6 +163,19 @@ export function ZoonieAppShell() {
     setActiveModel((prev) => prev || "zoonie:auto");
     setModelsLoaded(true);
   }, []);
+
+  useEffect(() => {
+    if (typeof window === "undefined") return;
+    const mq = window.matchMedia("(max-width: 767px)");
+    const enforceMobileChatOnly = () => {
+      if (mq.matches && (section === "code" || section === "images" || section === "videos")) {
+        setSection("chat");
+      }
+    };
+    enforceMobileChatOnly();
+    mq.addEventListener("change", enforceMobileChatOnly);
+    return () => mq.removeEventListener("change", enforceMobileChatOnly);
+  }, [section]);
 
   useEffect(() => {
     if (!user) return;
@@ -407,7 +421,14 @@ export function ZoonieAppShell() {
           {NAV_GROUPS.map((group) => (
             <div key={group.title} className="space-y-0.5">
               <p className="px-2.5 pb-1 text-[10px] font-semibold uppercase tracking-widest text-[#8b91a0]">
-                {group.title}
+                {group.title === "Studios" ? (
+                  <>
+                    <span className="md:hidden">Chat</span>
+                    <span className="hidden md:inline">Studios</span>
+                  </>
+                ) : (
+                  group.title
+                )}
               </p>
               {group.items.map((item) => (
                 <button
@@ -417,7 +438,7 @@ export function ZoonieAppShell() {
                     setSection(item.id);
                     setSidebarOpen(false);
                   }}
-                  className={`flex w-full items-center justify-between rounded-xl px-2.5 py-1.5 text-xs font-medium transition cursor-pointer ${
+                  className={`${item.desktopOnly ? "hidden md:flex" : "flex"} w-full items-center justify-between rounded-xl px-2.5 py-1.5 text-xs font-medium transition cursor-pointer ${
                     section === item.id
                       ? "bg-[#5b5ce6]/12 text-[#5b5ce6] font-semibold"
                       : "text-[#4b5563] dark:text-[#9ca3af] hover:bg-[#f3f4f6] dark:hover:bg-white/6 hover:text-[#111217] dark:hover:text-white"

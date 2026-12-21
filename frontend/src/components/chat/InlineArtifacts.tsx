@@ -278,7 +278,7 @@ export function InlineCodeCanvas({
               type="button"
               onClick={onOpenCodeStudio}
               title="Open in full Code Studio IDE"
-              className="inline-flex items-center gap-1 rounded-lg border border-white/15 px-2 py-1 text-[11px] text-gray-200 hover:bg-white/10 cursor-pointer"
+              className="hidden md:inline-flex items-center gap-1 rounded-lg border border-white/15 px-2 py-1 text-[11px] text-gray-200 hover:bg-white/10 cursor-pointer"
             >
               <ExternalLink className="h-3 w-3" />
             </button>

@@ -480,6 +480,52 @@ async function handleRequest(req: Request, segments: string[]) {
         send({ type: "user_message", message: userMsg, conversation: conv });
       }
 
+      // Detect inline video request (works directly inside Chat on mobile & web!)
+      const isVideoReq =
+        mode === "video" ||
+        String(body.model || "") === "zoonie:video" ||
+        /^(?:\/video\b|(?:generate|create|make|render|animate)\s+(?:me\s+)?(?:an?\s+)?(?:video|clip|reel|animation|trailer|movie|storyboard)\b)/i.test(content);
+
+      if (isVideoReq && action === "send") {
+        const cleanPrompt = content.replace(/^\/video\s+/i, "").trim() || content;
+        send({ type: "start", model: "ZOONIE Chat Video", mode: "video", status_text: "Creating visual video reel directly in chat...", sources: [], memories: [], web_sources: [] });
+        const seed = Math.floor(Math.random() * 999999);
+        const frameUrl = `https://image.pollinations.ai/prompt/${encodeURIComponent(cleanPrompt + ", cinematic 16:9 film frame, dramatic lighting")}?width=1024&height=576&seed=${seed}&nologo=true&model=flux`;
+        const item = {
+          id: `vid_${crypto.randomBytes(5).toString("hex")}`,
+          filename: `zoonie_reel_${seed}.jpg`,
+          prompt: cleanPrompt,
+          engine: "ZOONIE Live Motion Reel",
+          width: 1024,
+          height: 576,
+          duration_sec: 9,
+          url: frameUrl,
+          scenes: [
+            { title: "Opening Shot", caption: "Establishing wide cinematic view", visual: cleanPrompt },
+            { title: "Dynamic Focus", caption: "Slow camera push with ambient depth", visual: cleanPrompt },
+            { title: "Closing Frame", caption: "Dramatic final lighting & atmosphere", visual: cleanPrompt },
+          ],
+          created_at: nowIso(),
+        };
+        const aMsg: CloudMessage = {
+          id: `msg_${crypto.randomBytes(6).toString("hex")}`,
+          conversation_id: convId,
+          user_id: user.id,
+          role: "assistant",
+          content: `Here is your video storyboard reel for: **${cleanPrompt}**`,
+          model_name: "ZOONIE Live Motion Reel",
+          tokens_generated: 0,
+          latency_ms: 450,
+          metadata: { media: { kind: "video", item } },
+          created_at: nowIso(),
+          updated_at: nowIso(),
+        };
+        msgList.push(aMsg);
+        store.messages.set(convId, msgList);
+        send({ type: "done", stopped: false, message: aMsg });
+        return;
+      }
+
       // Detect inline image request
       const isImageReq =
         mode === "image" ||
