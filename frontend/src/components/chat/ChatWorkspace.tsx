@@ -257,7 +257,9 @@ export function ChatWorkspace({
   };
 
   useEffect(() => {
-    bottomRef.current?.scrollIntoView({ behavior: "smooth" });
+    if (messages.length > 0 || streamingContent) {
+      bottomRef.current?.scrollIntoView({ behavior: "smooth" });
+    }
   }, [messages, streamingContent]);
 
   // Unified event handler for both Local WebSocket and Vercel Live SSE
@@ -1104,20 +1106,20 @@ export function ChatWorkspace({
             </div>
           )}
           {messages.length === 0 && !streaming ? (
-            <div className="relative flex flex-col items-center justify-center py-10 sm:py-14 text-center animate-zoonie-enter">
+            <div className="relative flex flex-col items-center justify-start pt-4 pb-4 sm:py-14 text-center animate-zoonie-enter">
               <div
                 aria-hidden="true"
-                className="pointer-events-none absolute top-4 h-40 w-64 rounded-full blur-3xl opacity-50 dark:opacity-30"
+                className="pointer-events-none absolute top-2 h-32 w-56 rounded-full blur-3xl opacity-45 dark:opacity-25"
                 style={{
                   background: "radial-gradient(circle, rgba(91,92,230,0.22) 0%, transparent 70%)",
                 }}
               />
-              <ZoonieLogo variant="mark" className="relative h-12 w-auto mb-5" />
-              <h1 className="relative text-2xl sm:text-3xl font-bold tracking-tight">
-                What would you like to build today?
+              <ZoonieLogo variant="mark" className="relative h-9 sm:h-12 w-auto mb-3 sm:mb-5" />
+              <h1 className="relative text-xl sm:text-3xl font-bold tracking-tight">
+                What can I help with?
               </h1>
-              <p className="relative mt-2 max-w-md text-sm text-[#5a5f6d] dark:text-[#9ca3af]">
-                Private local intelligence with OpenCode coding, offline image &amp; video studios, and document RAG.
+              <p className="relative mt-1.5 max-w-md text-xs sm:text-sm text-[#5a5f6d] dark:text-[#9ca3af]">
+                Private online &amp; offline assistant for chat, code, images, voice, and files.
               </p>
 
               {isLocalBackend() && modelsLoaded && (!ollamaRunning || chatModels.length === 0) ? (
@@ -1142,7 +1144,7 @@ export function ChatWorkspace({
                   </button>
                 </div>
               ) : (
-                <div className="relative mt-8 grid w-full grid-cols-1 sm:grid-cols-2 gap-3 text-left">
+                <div className="relative mt-5 sm:mt-8 grid w-full grid-cols-2 gap-2.5 sm:gap-3 text-left">
                   <button
                     type="button"
                     onClick={() => {
@@ -1150,14 +1152,14 @@ export function ChatWorkspace({
                       setInput("Build a clean interactive Pomodoro timer web app in HTML");
                       textareaRef.current?.focus();
                     }}
-                    className="group rounded-2xl border border-[#e5e7eb] dark:border-white/10 bg-white dark:bg-[#171921] p-4 shadow-[0_2px_10px_rgba(17,18,23,0.03)] transition hover:border-[#5b5ce6]/60 hover:shadow-md cursor-pointer"
+                    className="group rounded-2xl border border-[#e5e7eb] dark:border-white/10 bg-white dark:bg-[#171921] p-3 sm:p-4 shadow-[0_2px_10px_rgba(17,18,23,0.03)] transition hover:border-[#5b5ce6]/60 hover:shadow-md cursor-pointer"
                   >
-                    <div className="flex items-center gap-2 text-xs font-semibold text-[#5b5ce6]">
-                      <Code2 className="h-4 w-4" />
-                      <span>Code Canvas (Inline)</span>
+                    <div className="flex items-center gap-1.5 sm:gap-2 text-[11px] sm:text-xs font-semibold text-[#5b5ce6]">
+                      <Code2 className="h-3.5 w-3.5 sm:h-4 sm:w-4 shrink-0" />
+                      <span className="truncate">Write Code</span>
                     </div>
-                    <p className="mt-1.5 text-sm font-medium text-[#111217] dark:text-[#f3f4f6]">
-                      Generate, preview &amp; run HTML/Python/JS right inside chat
+                    <p className="mt-1 text-xs sm:text-sm font-medium text-[#111217] dark:text-[#f3f4f6] line-clamp-2">
+                      Build &amp; preview HTML, Python, or JS in chat
                     </p>
                   </button>
 
@@ -1168,14 +1170,14 @@ export function ChatWorkspace({
                       setInput("Minimalist futuristic glass city glowing at twilight");
                       textareaRef.current?.focus();
                     }}
-                    className="group rounded-2xl border border-[#e5e7eb] dark:border-white/10 bg-white dark:bg-[#171921] p-4 shadow-[0_2px_10px_rgba(17,18,23,0.03)] transition hover:border-emerald-500/60 hover:shadow-md cursor-pointer"
+                    className="group rounded-2xl border border-[#e5e7eb] dark:border-white/10 bg-white dark:bg-[#171921] p-3 sm:p-4 shadow-[0_2px_10px_rgba(17,18,23,0.03)] transition hover:border-emerald-500/60 hover:shadow-md cursor-pointer"
                   >
-                    <div className="flex items-center gap-2 text-xs font-semibold text-emerald-600 dark:text-emerald-400">
-                      <ImageIcon className="h-4 w-4" />
-                      <span>Create Image (Inline)</span>
+                    <div className="flex items-center gap-1.5 sm:gap-2 text-[11px] sm:text-xs font-semibold text-emerald-600 dark:text-emerald-400">
+                      <ImageIcon className="h-3.5 w-3.5 sm:h-4 sm:w-4 shrink-0" />
+                      <span className="truncate">Create Image</span>
                     </div>
-                    <p className="mt-1.5 text-sm font-medium text-[#111217] dark:text-[#f3f4f6]">
-                      Generate free offline images &amp; illustrations directly in chat
+                    <p className="mt-1 text-xs sm:text-sm font-medium text-[#111217] dark:text-[#f3f4f6] line-clamp-2">
+                      Draw pictures &amp; artwork right in chat
                     </p>
                   </button>
 
@@ -1186,33 +1188,28 @@ export function ChatWorkspace({
                       setInput("A cinematic launch trailer introducing ZOONIE offline AI");
                       textareaRef.current?.focus();
                     }}
-                    className="group rounded-2xl border border-[#e5e7eb] dark:border-white/10 bg-white dark:bg-[#171921] p-4 shadow-[0_2px_10px_rgba(17,18,23,0.03)] transition hover:border-purple-500/60 hover:shadow-md cursor-pointer"
+                    className="group rounded-2xl border border-[#e5e7eb] dark:border-white/10 bg-white dark:bg-[#171921] p-3 sm:p-4 shadow-[0_2px_10px_rgba(17,18,23,0.03)] transition hover:border-purple-500/60 hover:shadow-md cursor-pointer"
                   >
-                    <div className="flex items-center gap-2 text-xs font-semibold text-purple-600 dark:text-purple-400">
-                      <Film className="h-4 w-4" />
-                      <span>Create Video (Inline)</span>
+                    <div className="flex items-center gap-1.5 sm:gap-2 text-[11px] sm:text-xs font-semibold text-purple-600 dark:text-purple-400">
+                      <Film className="h-3.5 w-3.5 sm:h-4 sm:w-4 shrink-0" />
+                      <span className="truncate">Create Video</span>
                     </div>
-                    <p className="mt-1.5 text-sm font-medium text-[#111217] dark:text-[#f3f4f6]">
-                      Direct storyboards &amp; render offline motion videos right in chat
+                    <p className="mt-1 text-xs sm:text-sm font-medium text-[#111217] dark:text-[#f3f4f6] line-clamp-2">
+                      Direct scenes &amp; storyboards in chat
                     </p>
                   </button>
 
                   <button
                     type="button"
-                    onClick={() =>
-                      void handleSend(
-                        "Write a clean Python script that prints the first 10 Fibonacci numbers",
-                        "code"
-                      )
-                    }
-                    className="group rounded-2xl border border-[#e5e7eb] dark:border-white/10 bg-white dark:bg-[#171921] p-4 shadow-[0_2px_10px_rgba(17,18,23,0.03)] transition hover:border-amber-500/60 hover:shadow-md cursor-pointer"
+                    onClick={() => void handleSend("Show me pictures of Taj Mahal")}
+                    className="group rounded-2xl border border-[#e5e7eb] dark:border-white/10 bg-white dark:bg-[#171921] p-3 sm:p-4 shadow-[0_2px_10px_rgba(17,18,23,0.03)] transition hover:border-amber-500/60 hover:shadow-md cursor-pointer"
                   >
-                    <div className="flex items-center gap-2 text-xs font-semibold text-amber-600 dark:text-amber-400">
-                      <Sparkles className="h-4 w-4" />
-                      <span>Instant Runnable Python</span>
+                    <div className="flex items-center gap-1.5 sm:gap-2 text-[11px] sm:text-xs font-semibold text-amber-600 dark:text-amber-400">
+                      <Sparkles className="h-3.5 w-3.5 sm:h-4 sm:w-4 shrink-0" />
+                      <span className="truncate">Visual Search</span>
                     </div>
-                    <p className="mt-1.5 text-sm font-medium text-[#111217] dark:text-[#f3f4f6]">
-                      Write &amp; execute a Python Fibonacci script directly in chat
+                    <p className="mt-1 text-xs sm:text-sm font-medium text-[#111217] dark:text-[#f3f4f6] line-clamp-2">
+                      Explore topics with live photos &amp; web facts
                     </p>
                   </button>
                 </div>
@@ -1523,7 +1520,7 @@ export function ChatWorkspace({
       </div>
 
       {/* Floating Elevated ChatGPT-style Composer with Bottom Model Picker + Upward Tasks Menu */}
-      <div className="relative shrink-0 z-30 px-3 pt-2 pb-[max(0.85rem,env(safe-area-inset-bottom))] sm:px-6 sm:pb-5 bg-gradient-to-t from-[#f8f9fc] via-[#f8f9fc] to-transparent dark:from-[#0f1015] dark:via-[#0f1015]">
+      <div className="relative shrink-0 z-10 px-3 pt-2 pb-[max(0.85rem,env(safe-area-inset-bottom))] sm:px-6 sm:pb-5 bg-gradient-to-t from-[#f8f9fc] via-[#f8f9fc] to-transparent dark:from-[#0f1015] dark:via-[#0f1015]">
         <div className="mx-auto max-w-3xl">
           {/* Attached document chips */}
           {attachedFiles.length > 0 && (

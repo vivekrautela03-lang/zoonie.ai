@@ -394,13 +394,13 @@ export function ZoonieAppShell() {
       {sidebarOpen && (
         <div
           onClick={() => setSidebarOpen(false)}
-          className="fixed inset-0 z-30 bg-black/45 backdrop-blur-[2px] md:hidden"
+          className="fixed inset-0 z-40 bg-black/45 backdrop-blur-[2px] md:hidden"
         />
       )}
 
       {/* LEFT SIDEBAR (Visible permanently on md+ >= 768px) */}
       <aside
-        className={`fixed inset-y-0 left-0 z-40 flex w-[272px] shrink-0 flex-col border-r border-[#e5e7eb]/90 dark:border-white/8 bg-white dark:bg-[#13151c] pt-[env(safe-area-inset-top)] pb-[env(safe-area-inset-bottom)] md:pt-0 md:pb-0 transition-transform duration-200 md:static md:translate-x-0 ${
+        className={`fixed inset-y-0 left-0 z-50 flex w-[272px] shrink-0 flex-col border-r border-[#e5e7eb]/90 dark:border-white/8 bg-white dark:bg-[#13151c] pt-[env(safe-area-inset-top)] pb-[env(safe-area-inset-bottom)] md:pt-0 md:pb-0 transition-transform duration-200 md:static md:translate-x-0 ${
           sidebarOpen ? "translate-x-0" : "-translate-x-full"
         }`}
       >
