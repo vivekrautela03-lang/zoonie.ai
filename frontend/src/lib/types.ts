@@ -70,6 +70,14 @@ export interface WebSource {
   snippet: string;
 }
 
+export interface WebImage {
+  url: string;
+  thumbUrl: string;
+  title: string;
+  sourceUrl: string;
+  sourceLabel?: string;
+}
+
 export interface ChatMessage {
   id: string;
   conversation_id: string;
@@ -81,6 +89,7 @@ export interface ChatMessage {
   metadata?: {
     sources?: RagSource[];
     web_sources?: WebSource[];
+    web_images?: WebImage[];
     memories?: Array<{ id: string; title: string; category: string }>;
     tokens_per_second?: number | null;
     stopped?: boolean;

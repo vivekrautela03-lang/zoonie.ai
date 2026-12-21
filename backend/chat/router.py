@@ -34,7 +34,7 @@ from backend.media.router import (
     generate_image as run_image_gen,
     generate_video as run_video_gen,
 )
-from backend.services.web_service import is_internet_available, search_web_free
+from backend.services.web_service import is_internet_available, search_web_free, search_web_images_free
 
 PROFILE_BY_ID = {p["id"]: p for p in READY_LOCAL_PROFILES}
 OLLAMA_IMAGE_HINTS = ("flux", "z-image", "sdxl", "image")
@@ -404,7 +404,7 @@ _FENCED_CODE_RE = re.compile(r"```([a-zA-Z0-9_-]*)\n([\s\S]*?)```")
 # Only run live web search when the query actually asks for current/live/external facts
 # so greetings, coding, math, and general chat stream in <0.3s with zero web latency!
 _LIVE_WEB_HINT_RE = re.compile(
-    r"\b(latest|today|yesterday|tonight|this week|this month|this year|right now|currently|current|recent|recently|news|headline|weather|forecast|temperature|price|stock|share price|bitcoin|crypto|exchange rate|score|match|winner|who won|release date|released|2025|2026|2027|ceo of|president of|prime minister|population of|search (?:the )?web|look up|google|find online|live)\b",
+    r"\b(latest|today|yesterday|tonight|this week|this month|this year|right now|currently|current|recent|recently|news|headline|weather|forecast|temperature|price|stock|share price|bitcoin|crypto|exchange rate|score|match|winner|who won|release date|released|2025|2026|2027|ceo of|president of|prime minister|population of|search (?:the )?web|look up|google|find online|live|show (?:me )?(?:some |a )?(?:pictures?|photos?|images?|pics?)|(?:pictures?|photos?|images?|pics?) of|what does .+ look like|tell me about|who is|what is|where is|with (?:pictures?|photos?|images?))\b",
     re.IGNORECASE,
 )
 
@@ -818,8 +818,9 @@ async def websocket_chat(websocket: WebSocket):
                 db, user, conv, latest_user_text, attached_file_ids, pref
             )
 
-            # Live Web Search Grounding (smart-triggered only when query asks for live/current/web facts!)
+            # Live Web Search Grounding + Inline Pictures (ChatGPT style!)
             web_sources: list[dict[str, str]] = []
+            web_images: list[dict[str, str]] = []
             if (
                 web_enabled
                 and effective_mode in ("chat", "auto")
@@ -832,16 +833,23 @@ async def websocket_chat(websocket: WebSocket):
                             "type": "start",
                             "model": model_name,
                             "mode": effective_mode,
-                            "status_text": "Searching the web...",
+                            "status_text": "Searching the web & photos...",
                             "sources": sources,
                             "memories": used_memories,
                             "web_sources": [],
+                            "web_images": [],
                         }
                     )
                     try:
-                        web_sources = await asyncio.wait_for(search_web_free(cleaned_prompt, max_results=4), timeout=3.5)
+                        web_sources, web_images = await asyncio.wait_for(
+                            asyncio.gather(
+                                search_web_free(cleaned_prompt, max_results=4),
+                                search_web_images_free(cleaned_prompt, max_images=4),
+                            ),
+                            timeout=4.0,
+                        )
                     except Exception:
-                        web_sources = []
+                        web_sources, web_images = [], []
                     if web_sources:
                         web_ctx = "\n\n".join(
                             f"[{i + 1}] {w['title']}\nURL: {w['url']}\nSnippet: {w['snippet']}"
@@ -914,6 +922,7 @@ async def websocket_chat(websocket: WebSocket):
                     "sources": sources,
                     "memories": used_memories,
                     "web_sources": web_sources,
+                    "web_images": web_images,
                 }
             )
 
@@ -1072,6 +1081,7 @@ async def websocket_chat(websocket: WebSocket):
                         {
                             "sources": sources,
                             "web_sources": web_sources,
+                            "web_images": web_images,
                             "memories": used_memories,
                             "tokens_per_second": tok_per_sec,
                             "stopped": stopped,

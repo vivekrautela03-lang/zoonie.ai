@@ -10,12 +10,15 @@ export interface RoutedAgentPlan {
   temperature: number;
   maxTokens: number;
   needsWebSearch: boolean;
+  wantsImages: boolean;
   systemPrompt: string;
   recommendedMobileModelId: string;
 }
 
 const IMAGE_RE =
-  /^(?:\/image\b|(?:please\s+)?(?:generate|create|draw|make|design|paint|render)\s+(?:me\s+)?(?:an?\s+)?(?:image|picture|photo|illustration|artwork|logo|poster|drawing|icon)\b)/i;
+  /^(?:\/image\b|(?:can\s+you\s+|please\s+)?(?:generate|create|draw|make|design|paint|render)\s+(?:me\s+)?(?:an?\s+)?(?:image|picture|photo|illustration|artwork|logo|poster|drawing|icon|wallpaper)\b)/i;
+const REAL_PHOTO_RE =
+  /\b(?:show\s+(?:me\s+)?(?:some\s+|a\s+)?(?:pictures?|photos?|images?|pics?)\s+of|(?:pictures?|photos?|images?|pics?)\s+of|what\s+does\s+.+\s+look\s+like|with\s+(?:pictures?|photos?|images?))\b/i;
 const VIDEO_RE =
   /^(?:\/video\b|(?:please\s+)?(?:generate|create|make|render|animate)\s+(?:me\s+)?(?:an?\s+)?(?:video|clip|reel|animation|trailer|movie|storyboard)\b)/i;
 const CODE_RE =
@@ -23,7 +26,7 @@ const CODE_RE =
 const REASON_RE =
   /\b(prove|derive|step[\s-]by[\s-]step|analyze|analyse|compare|pros and cons|trade-?offs?|architecture|solve|equation|probability|logic puzzle|why does|explain deeply|calculate)\b/i;
 const WEB_RE =
-  /\b(latest|today|yesterday|tonight|this week|this year|currently|current|recent|news|weather|forecast|temperature|price|stock|bitcoin|crypto|score|match|winner|who won|who is|what is|where is|when was|explain|define|tell me about|release date|2025|2026|2027|ceo of|president|prime minister|population|search|look up|google)\b/i;
+  /\b(latest|today|yesterday|tonight|this week|this year|currently|current|recent|news|weather|forecast|temperature|price|stock|bitcoin|crypto|score|match|winner|who won|who is|what is|where is|when was|explain|define|tell me about|about |release date|2025|2026|2027|ceo of|president|prime minister|population|search|look up|google)\b/i;
 const WRITE_RE =
   /\b(write an? (?:email|letter|essay|story|poem|speech|blog|caption|post|cover letter|resume)|rewrite|paraphrase|summarize|summarise|translate|polish|make this sound)\b/i;
 
@@ -56,6 +59,7 @@ export function routeTaskAutomatically(
       temperature: 0.6,
       maxTokens: 256,
       needsWebSearch: false,
+      wantsImages: false,
       systemPrompt: "You are ZOONIE Image Creator.",
       recommendedMobileModelId: pickBestMobile([FAST_DEFAULT_MOBILE_ID], FAST_DEFAULT_MOBILE_ID),
     };
@@ -68,6 +72,7 @@ export function routeTaskAutomatically(
       temperature: 0.6,
       maxTokens: 256,
       needsWebSearch: false,
+      wantsImages: false,
       systemPrompt: "You are ZOONIE Video Director.",
       recommendedMobileModelId: pickBestMobile([FAST_DEFAULT_MOBILE_ID], FAST_DEFAULT_MOBILE_ID),
     };
@@ -80,6 +85,7 @@ export function routeTaskAutomatically(
       temperature: 0.2,
       maxTokens: 512,
       needsWebSearch: false,
+      wantsImages: false,
       systemPrompt:
         "You are ZOONIE Coding Agent. Write clean, complete, directly runnable code inside fenced Markdown code blocks with the language tag. Keep explanations concise and practical.",
       recommendedMobileModelId: pickBestMobile(
@@ -102,6 +108,7 @@ export function routeTaskAutomatically(
       temperature: 0.3,
       maxTokens: 480,
       needsWebSearch: opts.webEnabled && opts.isOnline && WEB_RE.test(clean),
+      wantsImages: opts.webEnabled && opts.isOnline && REAL_PHOTO_RE.test(clean),
       systemPrompt:
         "You are ZOONIE Reasoning Agent. Break the problem down clearly step by step, verify logic and math, and give a crisp final answer.",
       recommendedMobileModelId: pickBestMobile(
@@ -123,6 +130,7 @@ export function routeTaskAutomatically(
       temperature: 0.72,
       maxTokens: 480,
       needsWebSearch: false,
+      wantsImages: false,
       systemPrompt:
         "You are ZOONIE Writing Agent. Write clear, natural, human-sounding prose tailored to the user's tone. Skip robotic openings.",
       recommendedMobileModelId: pickBestMobile(
@@ -136,15 +144,16 @@ export function routeTaskAutomatically(
     };
   }
 
-  if (opts.webEnabled && opts.isOnline && WEB_RE.test(clean)) {
+  if (opts.webEnabled && opts.isOnline && (REAL_PHOTO_RE.test(clean) || WEB_RE.test(clean))) {
     return {
       kind: "web",
-      label: "Web Research Agent",
+      label: REAL_PHOTO_RE.test(clean) ? "Visual Search Agent" : "Web Research Agent",
       temperature: 0.45,
       maxTokens: 440,
       needsWebSearch: true,
+      wantsImages: true,
       systemPrompt:
-        "You are ZOONIE Web Research Agent. Use the provided live internet search results to give a concise, accurate, up-to-date answer in clean Markdown.",
+        "You are ZOONIE Web Research Agent. Use the provided live internet search results to give a concise, accurate, up-to-date answer in clean Markdown. Visual photos are already displayed alongside your reply.",
       recommendedMobileModelId: pickBestMobile(
         [
           "device:Llama-3.2-1B-Instruct-q4f16_1-MLC",
@@ -161,7 +170,8 @@ export function routeTaskAutomatically(
     label: "Fast Assistant",
     temperature: 0.6,
     maxTokens: 384,
-    needsWebSearch: opts.webEnabled && opts.isOnline && clean.length >= 14,
+    needsWebSearch: false,
+    wantsImages: false,
     systemPrompt:
       "You are ZOONIE, a fast, warm, clear personal assistant. Give direct, helpful answers in clean Markdown without filler.",
     recommendedMobileModelId: pickBestMobile(

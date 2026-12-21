@@ -14,6 +14,7 @@ import {
   generateRecoveryKey,
   getStore,
   hashPassword,
+  searchWebImages,
   searchWebLive,
   signSessionToken,
   streamLiveCompletion,
@@ -140,12 +141,16 @@ async function handleRequest(req: Request, segments: string[]) {
   if (route === "/search" && method === "POST") {
     const body = await readJson(req);
     const q = String(body.query || "").trim();
+    const includeImages = body.include_images !== false;
     const instant = await tryInstantLiveAnswer(q);
     if (instant) {
-      return jsonRes({ instant, results: instant.webSources || [] });
+      return jsonRes({ instant, results: instant.webSources || [], images: [] });
     }
-    const results = await searchWebLive(q);
-    return jsonRes({ instant: null, results });
+    const [results, images] = await Promise.all([
+      searchWebLive(q),
+      includeImages ? searchWebImages(q, 4) : Promise.resolve([]),
+    ]);
+    return jsonRes({ instant: null, results, images });
   }
 
   if (route === "/system/init") {
@@ -612,8 +617,9 @@ async function handleRequest(req: Request, segments: string[]) {
         }
       }
 
-      // 2. Live Internet Search Grounding whenever Web Assist is ON (answers from real internet!)
+      // 2. Live Internet Search Grounding + Inline Pictures whenever Web Assist is ON
       let webSources: Array<{ title: string; url: string; snippet: string }> = [];
+      let webImages: Array<{ url: string; thumbUrl: string; title: string; sourceUrl: string; sourceLabel?: string }> = [];
       const shouldSearchWeb = webEnabled && mode !== "code" && content.length >= 3;
 
       send({
@@ -624,19 +630,21 @@ async function handleRequest(req: Request, segments: string[]) {
         sources: [],
         memories: [],
         web_sources: [],
+        web_images: [],
       });
 
       if (shouldSearchWeb) {
-        webSources = await searchWebLive(content);
-        if (webSources.length > 0) {
+        [webSources, webImages] = await Promise.all([searchWebLive(content), searchWebImages(content, 4)]);
+        if (webSources.length > 0 || webImages.length > 0) {
           send({
             type: "start",
             model: "zoonie-live:fast",
             mode,
-            status_text: `Found ${webSources.length} internet sources — writing answer...`,
+            status_text: `Found ${webSources.length} sources${webImages.length ? ` & ${webImages.length} photos` : ""} — writing answer...`,
             sources: [],
             memories: [],
             web_sources: webSources,
+            web_images: webImages,
           });
         }
       }
@@ -689,6 +697,7 @@ async function handleRequest(req: Request, segments: string[]) {
         metadata: {
           sources: [],
           web_sources: webSources,
+          web_images: webImages,
           memories: [],
           tokens_per_second: tps,
           mode,

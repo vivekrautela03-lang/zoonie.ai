@@ -8,6 +8,30 @@ import rehypeKatex from "rehype-katex";
 import rehypeHighlight from "rehype-highlight";
 import { Check, Copy } from "lucide-react";
 
+function MarkdownImage({ src, alt }: { src?: string; alt?: string }) {
+  const [hidden, setHidden] = useState(false);
+  if (!src || hidden) return null;
+  return (
+    <figure className="my-3.5 overflow-hidden rounded-2xl border border-[#e5e7eb] dark:border-white/12 bg-[#f8f9fc] dark:bg-[#14161c] max-w-lg">
+      <a href={src} target="_blank" rel="noopener noreferrer" className="block">
+        <img
+          src={src}
+          alt={alt || "Image"}
+          loading="lazy"
+          referrerPolicy="no-referrer"
+          onError={() => setHidden(true)}
+          className="max-h-[380px] w-full object-cover"
+        />
+      </a>
+      {alt && (
+        <figcaption className="px-3 py-1.5 text-[11px] text-[#5a5f6d] dark:text-[#9ca3af] truncate">
+          {alt}
+        </figcaption>
+      )}
+    </figure>
+  );
+}
+
 function CodeBlock({
   className,
   children,
@@ -130,6 +154,9 @@ export function MarkdownRenderer({ content }: { content: string }) {
                 {children}
               </blockquote>
             );
+          },
+          img({ src, alt }) {
+            return <MarkdownImage src={typeof src === "string" ? src : undefined} alt={alt} />;
           },
         }}
       >

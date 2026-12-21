@@ -33,7 +33,7 @@ import {
 } from "lucide-react";
 import { ZoonieLogo } from "@/components/ZoonieLogo";
 import { MarkdownRenderer } from "./MarkdownRenderer";
-import { InlineCodeCanvas, InlineMediaCard } from "./InlineArtifacts";
+import { InlineCodeCanvas, InlineImageGallery, InlineMediaCard } from "./InlineArtifacts";
 import { ModelPicker } from "./ModelPicker";
 import { apiFetch, buildChatWsUrl, isLocalBackend, streamSSE } from "@/lib/api";
 import {
@@ -56,6 +56,7 @@ import type {
   LibraryFileItem,
   RagSource,
   ReadyProfile,
+  WebImage,
   WebSource,
 } from "@/lib/types";
 
@@ -148,6 +149,7 @@ export function ChatWorkspace({
   const [streamingContent, setStreamingContent] = useState("");
   const [streamingSources, setStreamingSources] = useState<RagSource[]>([]);
   const [streamingWebSources, setStreamingWebSources] = useState<WebSource[]>([]);
+  const [streamingWebImages, setStreamingWebImages] = useState<WebImage[]>([]);
   const [streamingMemories, setStreamingMemories] = useState<
     Array<{ id: string; title: string; category: string }>
   >([]);
@@ -226,6 +228,7 @@ export function ChatWorkspace({
       setStreamingContent("");
       setStreamingSources((data.sources as RagSource[]) || []);
       setStreamingWebSources((data.web_sources as WebSource[]) || []);
+      setStreamingWebImages((data.web_images as WebImage[]) || []);
       setStreamingMemories((data.memories as Array<{ id: string; title: string; category: string }>) || []);
       setLiveTokens(0);
       setChatError(null);
@@ -247,6 +250,9 @@ export function ChatWorkspace({
       setStreamingContent("");
       if (data.message) {
         const msg = data.message as ChatMessage;
+        if (!isLocalBackend() && msg.conversation_id) {
+          appendOfflineMessage(msg.conversation_id, msg);
+        }
         onMessagesChange((prev) => {
           const idx = prev.findIndex((m) => m.id === msg.id);
           if (idx >= 0) {
@@ -257,6 +263,7 @@ export function ChatWorkspace({
           return [...prev, msg];
         });
       }
+      setStreamingWebImages([]);
       void onRefreshConversations();
     } else if (data.type === "error") {
       setStreaming(false);
@@ -327,7 +334,7 @@ export function ChatWorkspace({
     content: string,
     modeToUse: "auto" | "code" | "image" | "video",
     action: "send" | "regenerate" | "continue",
-    opts?: { skipUserMessage?: boolean; preFetchedWebSources?: WebSource[] }
+    opts?: { skipUserMessage?: boolean; preFetchedWebSources?: WebSource[]; preFetchedWebImages?: WebImage[] }
   ) => {
     sseAbortRef.current?.abort();
     const ctrl = new AbortController();
@@ -398,6 +405,7 @@ export function ChatWorkspace({
     setStreamingThinking("");
     setStreamingThinkingMs(0);
     setStreamingWebSources(opts?.preFetchedWebSources || []);
+    setStreamingWebImages(opts?.preFetchedWebImages || []);
     setLiveTokens(0);
     setChatError(null);
 
@@ -483,6 +491,7 @@ export function ChatWorkspace({
         metadata: {
           tokens_per_second: res.tokensPerSecond,
           web_sources: opts?.preFetchedWebSources || [],
+          web_images: opts?.preFetchedWebImages || [],
           thinking: thinkingBuf.trim() || undefined,
           thinking_ms: thinkingBuf.trim() ? Math.round(performance.now() - thinkStart) : undefined,
         },
@@ -566,12 +575,14 @@ export function ChatWorkspace({
     setStreamingContent("");
     setStreamingThinking("");
     setStreamingWebSources([]);
+    setStreamingWebImages([]);
     setLiveTokens(0);
     setChatError(null);
 
     let webSources: WebSource[] = [];
+    let webImages: WebImage[] = [];
     try {
-      // 1. Live internet search + instant check (greetings/math/live weather) via /api/search
+      // 1. Live internet search + inline pictures + instant check (greetings/math/live weather) via /api/search
       // Skip web search on pure coding/writing prompts so they start answering immediately!
       const isShortInstantCandidate =
         content.length <= 42 &&
@@ -584,9 +595,10 @@ export function ChatWorkspace({
           const sr = await apiFetch<{
             instant: { text: string; model: string; webSources?: WebSource[] } | null;
             results: WebSource[];
+            images?: WebImage[];
           }>("/api/search", {
             method: "POST",
-            body: JSON.stringify({ query: content }),
+            body: JSON.stringify({ query: content, include_images: plan.wantsImages }),
           });
           if (sr.instant) {
             const aMsg: ChatMessage = {
@@ -610,6 +622,10 @@ export function ChatWorkspace({
           if (plan.needsWebSearch && Array.isArray(sr.results)) {
             webSources = sr.results;
             setStreamingWebSources(webSources);
+          }
+          if (plan.wantsImages && Array.isArray(sr.images) && sr.images.length > 0) {
+            webImages = sr.images;
+            setStreamingWebImages(webImages);
           }
         } catch {
           // proceed without search if /api/search fails
@@ -653,7 +669,7 @@ export function ChatWorkspace({
           model_name: `${plan.label} · Online`,
           tokens_generated: directRes.tokens,
           latency_ms: directRes.latencyMs,
-          metadata: { web_sources: webSources, tokens_per_second: directRes.tokensPerSecond },
+          metadata: { web_sources: webSources, web_images: webImages, tokens_per_second: directRes.tokensPerSecond },
           created_at: new Date().toISOString(),
           updated_at: new Date().toISOString(),
         };
@@ -662,6 +678,7 @@ export function ChatWorkspace({
         setStreaming(false);
         setStatusText("");
         setStreamingContent("");
+        setStreamingWebImages([]);
         void onRefreshConversations();
         return;
       }
@@ -671,10 +688,10 @@ export function ChatWorkspace({
       //    - Else if we have live web sources for a factual/web question, deliver a clean instant web answer!
       //    - Else seamlessly load the lightweight ~198 MB on-device AI (WebGPU IndexedDB -> WASM fallback)!
       const hasCachedDeviceModel = getSavedCachedModelIds().length > 0;
-      if (!hasCachedDeviceModel && webSources.length > 0 && plan.kind !== "code" && plan.kind !== "writer") {
+      if (!hasCachedDeviceModel && (webSources.length > 0 || webImages.length > 0) && plan.kind !== "code" && plan.kind !== "writer") {
         const lead = webSources[0];
         const extras = webSources.slice(1, 4);
-        let ans = `### ${lead.title}\n${lead.snippet}\n`;
+        let ans = lead ? `### ${lead.title}\n${lead.snippet}\n` : `Here are pictures for **${content}**.`;
         if (extras.length > 0) {
           ans += `\n**More from the web:**\n` + extras.map((h) => `- **[${h.title}](${h.url})** — ${h.snippet}`).join("\n");
         }
@@ -686,7 +703,7 @@ export function ChatWorkspace({
           model_name: `${plan.label} · Live Web`,
           tokens_generated: Math.ceil(ans.length / 4),
           latency_ms: 450,
-          metadata: { web_sources: webSources },
+          metadata: { web_sources: webSources, web_images: webImages },
           created_at: new Date().toISOString(),
           updated_at: new Date().toISOString(),
         };
@@ -694,6 +711,7 @@ export function ChatWorkspace({
         onMessagesChange((prev) => [...prev, aMsg]);
         setStreaming(false);
         setStatusText("");
+        setStreamingWebImages([]);
         void onRefreshConversations();
         return;
       }
@@ -703,6 +721,7 @@ export function ChatWorkspace({
       await runOnDeviceMobileChat(conv, content, modeToUse, action, {
         skipUserMessage: true,
         preFetchedWebSources: webSources,
+        preFetchedWebImages: webImages,
       });
     } catch (err) {
       if ((err as Error)?.name !== "AbortError") {
@@ -1124,6 +1143,11 @@ export function ChatWorkspace({
                           />
                         )}
 
+                        {/* ChatGPT-style Inline Visual Picture Gallery */}
+                        {msg.metadata?.web_images && msg.metadata.web_images.length > 0 && (
+                          <InlineImageGallery images={msg.metadata.web_images} />
+                        )}
+
                         {/* Live Web Search Citations (ChatGPT Search style) */}
                         {msg.metadata?.web_sources && msg.metadata.web_sources.length > 0 && (
                           <div className="mb-3 flex flex-wrap items-center gap-1.5">
@@ -1285,6 +1309,9 @@ export function ChatWorkspace({
                         thinkingMs={streamingThinkingMs}
                         isLive={!streamingContent}
                       />
+                    )}
+                    {streamingWebImages.length > 0 && (
+                      <InlineImageGallery images={streamingWebImages} />
                     )}
                     {streamingWebSources.length > 0 && (
                       <div className="mb-2.5 flex flex-wrap items-center gap-1.5 text-[11px] text-sky-600 dark:text-sky-400">

@@ -46,13 +46,96 @@ def _clean_html(text: str) -> str:
 
 def _extract_keywords(query: str) -> str:
     cleaned = re.sub(
-        r"^(?:what\s+is|who\s+is|where\s+is|when\s+was|tell\s+me\s+about|explain|define|how\s+does|how\s+to)\s+",
+        r"^(?:can\s+you\s+|please\s+)?(?:show\s+(?:me\s+)?(?:some\s+|a\s+)?(?:pictures?|photos?|images?|pics?)\s+(?:of\s+)?|(?:pictures?|photos?|images?|pics?)\s+of\s+|what\s+does\s+|what\s+is|who\s+is|where\s+is|when\s+was|tell\s+me\s+about|explain|define|how\s+does|how\s+to)\s+",
         "",
         query.strip(),
         flags=re.IGNORECASE,
     )
-    cleaned = re.sub(r"[?!.,]+$", "", cleaned).strip()
-    return cleaned or query.strip()
+    cleaned = re.sub(
+        r"\b(?:look\s+like|in\s+\d+\s+(?:sentences?|words?)|briefly|please|with\s+(?:pictures?|photos?|images?))\b",
+        "",
+        cleaned,
+        flags=re.IGNORECASE,
+    )
+    cleaned = re.sub(r"[?!.,]+$", "", cleaned)
+    return re.sub(r"\s+", " ", cleaned).strip() or query.strip()
+
+
+_SKIP_IMG_RE = re.compile(
+    r"(\.svg(\?|$)|\.ogg|\.ogv|\.webm|\.pdf|location_map|locator_map|flag_of|coat_of_arms|commons-logo|wiki|ambox|question_book|edit-clear|symbol_|icon_|map_of|blank_map|red_pog|blue_pog|disambig|padlock)",
+    re.IGNORECASE,
+)
+
+
+async def search_web_images_free(query: str, max_images: int = 4) -> list[dict[str, str]]:
+    """Fast, free real photo retrieval via Wikipedia Summary + Media-List (ChatGPT inline pictures)."""
+    kw = _extract_keywords(query)
+    if not kw or len(kw) < 2:
+        return []
+    ua = {"User-Agent": "ZOONIE-LocalAI/1.0 (https://zoonieai.vercel.app)"}
+    collected: list[dict[str, str]] = []
+    seen: set[str] = set()
+
+    def _add(thumb: str, full: str, title: str, src_url: str):
+        t = f"https:{thumb}" if thumb.startswith("//") else thumb
+        u = f"https:{full}" if full.startswith("//") else (full or t)
+        if not t or not t.startswith("http") or _SKIP_IMG_RE.search(t) or _SKIP_IMG_RE.search(u):
+            return
+        key = t.split("?")[0].lower()
+        if key in seen:
+            return
+        seen.add(key)
+        clean_title = re.sub(r"^File:", "", title, flags=re.IGNORECASE)
+        clean_title = re.sub(r"\.[a-z0-9]{2,5}$", "", clean_title, flags=re.IGNORECASE).replace("_", " ").strip()
+        collected.append({
+            "thumbUrl": t,
+            "url": u,
+            "title": (clean_title or kw)[:72],
+            "sourceUrl": src_url,
+            "sourceLabel": "Wikimedia",
+        })
+
+    try:
+        async with httpx.AsyncClient(timeout=4.0, headers=ua, follow_redirects=True) as client:
+            r = await client.get(
+                "https://en.wikipedia.org/w/api.php",
+                params={"action": "query", "list": "search", "srsearch": kw, "srlimit": 2, "format": "json"},
+            )
+            if r.status_code != 200:
+                return []
+            hits = r.json().get("query", {}).get("search", [])
+            if not hits:
+                return []
+            top_title = hits[0].get("title", "")
+            if not top_title:
+                return []
+            enc = quote(top_title.replace(" ", "_"))
+            page_url = f"https://en.wikipedia.org/wiki/{enc}"
+
+            sum_r = await client.get(f"https://en.wikipedia.org/api/rest_v1/page/summary/{enc}")
+            if sum_r.status_code == 200:
+                sd = sum_r.json()
+                thumb = (sd.get("thumbnail") or {}).get("source", "")
+                orig = (sd.get("originalimage") or {}).get("source", "")
+                if thumb or orig:
+                    _add(thumb or orig, orig or thumb, sd.get("title") or top_title, page_url)
+
+            ml_r = await client.get(f"https://en.wikipedia.org/api/rest_v1/page/media-list/{enc}")
+            if ml_r.status_code == 200:
+                for item in ml_r.json().get("items", []):
+                    if len(collected) >= max_images:
+                        break
+                    if item.get("type") != "image" or not item.get("srcset"):
+                        continue
+                    srcset = item["srcset"]
+                    thumb = srcset[0].get("src", "")
+                    hi = srcset[-1].get("src", "") or thumb
+                    cap = (item.get("caption") or {}).get("text") or item.get("title") or top_title
+                    _add(thumb, hi, cap, page_url)
+    except Exception:
+        pass
+
+    return collected[:max_images]
 
 
 async def search_web_free(query: str, max_results: int = 5) -> list[dict[str, str]]:
