@@ -2,6 +2,7 @@ package com.zoonie.app;
 
 import android.Manifest;
 import android.annotation.SuppressLint;
+import android.annotation.TargetApi;
 import android.app.Activity;
 import android.app.DownloadManager;
 import android.content.Context;
@@ -47,49 +48,48 @@ public class MainActivity extends Activity {
     private ValueCallback<Uri[]> filePathCallback;
     private PermissionRequest pendingWebPermission;
 
+    /**
+     * Isolated API 30+ helper class so Android 7–10 ART verifiers never encounter
+     * WindowInsets.Type / WindowInsetsController / android.graphics.Insets during MainActivity load.
+     */
+    @TargetApi(30)
+    private static final class Api30SystemBars {
+        static void applyLightBars(Window window) {
+            try {
+                WindowInsetsController controller = window.getInsetsController();
+                if (controller != null) {
+                    controller.setSystemBarsAppearance(
+                        WindowInsetsController.APPEARANCE_LIGHT_STATUS_BARS
+                            | WindowInsetsController.APPEARANCE_LIGHT_NAVIGATION_BARS,
+                        WindowInsetsController.APPEARANCE_LIGHT_STATUS_BARS
+                            | WindowInsetsController.APPEARANCE_LIGHT_NAVIGATION_BARS
+                    );
+                }
+            } catch (Throwable ignored) {
+            }
+        }
+
+        static WindowInsets applyPadding(View v, WindowInsets insets) {
+            try {
+                Insets bars = insets.getInsets(
+                    WindowInsets.Type.systemBars()
+                        | WindowInsets.Type.displayCutout()
+                        | WindowInsets.Type.ime()
+                );
+                v.setPadding(bars.left, bars.top, bars.right, bars.bottom);
+            } catch (Throwable ignored) {
+            }
+            return insets;
+        }
+    }
+
     @SuppressLint("SetJavaScriptEnabled")
     @Override
     protected void onCreate(Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
 
-        FrameLayout root = new FrameLayout(this);
-        root.setBackgroundColor(Color.parseColor("#FAF8F5"));
-        root.setFitsSystemWindows(true);
-
-        // Keep status bar & navigation bar cleanly separated from WebView on Android 7–16 (including Android 15/16 edge-to-edge & camera cutouts!)
-        Window window = getWindow();
-        if (window != null) {
-            window.addFlags(WindowManager.LayoutParams.FLAG_DRAWS_SYSTEM_BAR_BACKGROUNDS);
-            window.setStatusBarColor(Color.parseColor("#FFFFFF"));
-            window.setNavigationBarColor(Color.parseColor("#F8F9FC"));
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
-                WindowInsetsController controller = window.getInsetsController();
-                if (controller != null) {
-                    controller.setSystemBarsAppearance(
-                        WindowInsetsController.APPEARANCE_LIGHT_STATUS_BARS | WindowInsetsController.APPEARANCE_LIGHT_NAVIGATION_BARS,
-                        WindowInsetsController.APPEARANCE_LIGHT_STATUS_BARS | WindowInsetsController.APPEARANCE_LIGHT_NAVIGATION_BARS
-                    );
-                }
-            }
-        }
-
-        root.setOnApplyWindowInsetsListener((v, insets) -> {
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
-                Insets bars = insets.getInsets(
-                    WindowInsets.Type.systemBars() | WindowInsets.Type.displayCutout() | WindowInsets.Type.ime()
-                );
-                v.setPadding(bars.left, bars.top, bars.right, bars.bottom);
-                return WindowInsets.CONSUMED;
-            } else {
-                v.setPadding(
-                    insets.getSystemWindowInsetLeft(),
-                    insets.getSystemWindowInsetTop(),
-                    insets.getSystemWindowInsetRight(),
-                    insets.getSystemWindowInsetBottom()
-                );
-                return insets.consumeSystemWindowInsets();
-            }
-        });
+        final FrameLayout root = new FrameLayout(this);
+        root.setBackgroundColor(Color.parseColor("#FFFFFF"));
 
         webView = new WebView(this);
         webView.setLayoutParams(new FrameLayout.LayoutParams(
@@ -109,14 +109,66 @@ public class MainActivity extends Activity {
 
         root.addView(webView);
         root.addView(progressBar);
+
+        // Always attach content view BEFORE configuring WindowInsetsController / DecorView!
         setContentView(root);
 
+        applySafeSystemBarInsets(root);
         configureWebView();
 
         if (savedInstanceState != null) {
             webView.restoreState(savedInstanceState);
         } else {
             webView.loadUrl(APP_URL);
+        }
+    }
+
+    private void applySafeSystemBarInsets(final View root) {
+        try {
+            Window window = getWindow();
+            if (window != null) {
+                window.addFlags(WindowManager.LayoutParams.FLAG_DRAWS_SYSTEM_BAR_BACKGROUNDS);
+                window.setStatusBarColor(Color.parseColor("#FFFFFF"));
+                window.setNavigationBarColor(Color.parseColor("#F8F9FC"));
+                if (Build.VERSION.SDK_INT >= 30) {
+                    Api30SystemBars.applyLightBars(window);
+                } else if (Build.VERSION.SDK_INT >= 23) {
+                    View decor = window.getDecorView();
+                    if (decor != null) {
+                        int flags = decor.getSystemUiVisibility();
+                        flags |= View.SYSTEM_UI_FLAG_LIGHT_STATUS_BAR;
+                        if (Build.VERSION.SDK_INT >= 26) {
+                            flags |= View.SYSTEM_UI_FLAG_LIGHT_NAVIGATION_BAR;
+                        }
+                        decor.setSystemUiVisibility(flags);
+                    }
+                }
+            }
+        } catch (Throwable ignored) {
+        }
+
+        try {
+            root.setOnApplyWindowInsetsListener(new View.OnApplyWindowInsetsListener() {
+                @Override
+                public WindowInsets onApplyWindowInsets(View v, WindowInsets insets) {
+                    if (insets == null) return null;
+                    if (Build.VERSION.SDK_INT >= 30) {
+                        return Api30SystemBars.applyPadding(v, insets);
+                    }
+                    try {
+                        v.setPadding(
+                            insets.getSystemWindowInsetLeft(),
+                            insets.getSystemWindowInsetTop(),
+                            insets.getSystemWindowInsetRight(),
+                            insets.getSystemWindowInsetBottom()
+                        );
+                    } catch (Throwable ignored) {
+                    }
+                    return insets;
+                }
+            });
+            root.requestApplyInsets();
+        } catch (Throwable ignored) {
         }
     }
 
@@ -136,31 +188,32 @@ public class MainActivity extends Activity {
         s.setMixedContentMode(WebSettings.MIXED_CONTENT_COMPATIBILITY_MODE);
         s.setCacheMode(isNetworkAvailable() ? WebSettings.LOAD_DEFAULT : WebSettings.LOAD_CACHE_ELSE_NETWORK);
 
-        // Identify cleanly as modern mobile Chrome WebView (needed for WebGPU / WASM / Speech APIs)
         String defaultUa = s.getUserAgentString();
         if (defaultUa != null && defaultUa.contains("; wv)")) {
             s.setUserAgentString(defaultUa.replace("; wv)", ") ZOONIE-Android/1.0"));
         }
 
-        CookieManager cm = CookieManager.getInstance();
-        cm.setAcceptCookie(true);
-        cm.setAcceptThirdPartyCookies(webView, true);
+        try {
+            CookieManager cm = CookieManager.getInstance();
+            cm.setAcceptCookie(true);
+            cm.setAcceptThirdPartyCookies(webView, true);
+        } catch (Throwable ignored) {
+        }
 
         webView.setWebViewClient(new WebViewClient() {
             @Override
             public boolean shouldOverrideUrlLoading(WebView view, WebResourceRequest request) {
-                Uri uri = request.getUrl();
+                Uri uri = request != null ? request.getUrl() : null;
                 if (uri == null) return false;
                 String host = uri.getHost();
                 if (host != null && (host.endsWith("zoonieai.vercel.app") || host.equals("localhost") || host.equals("127.0.0.1"))) {
                     return false;
                 }
-                // Open external web search citation links in the system browser
                 try {
                     Intent intent = new Intent(Intent.ACTION_VIEW, uri);
                     startActivity(intent);
                     return true;
-                } catch (Exception ignored) {
+                } catch (Throwable ignored) {
                     return false;
                 }
             }
@@ -177,6 +230,7 @@ public class MainActivity extends Activity {
         webView.setWebChromeClient(new WebChromeClient() {
             @Override
             public void onProgressChanged(WebView view, int newProgress) {
+                if (progressBar == null) return;
                 if (newProgress < 100) {
                     progressBar.setVisibility(View.VISIBLE);
                     progressBar.setProgress(newProgress);
@@ -187,19 +241,22 @@ public class MainActivity extends Activity {
 
             @Override
             public void onPermissionRequest(final PermissionRequest request) {
-                runOnUiThread(() -> {
-                    boolean needsAudio = false;
-                    for (String res : request.getResources()) {
-                        if (PermissionRequest.RESOURCE_AUDIO_CAPTURE.equals(res)) {
-                            needsAudio = true;
+                runOnUiThread(new Runnable() {
+                    @Override
+                    public void run() {
+                        boolean needsAudio = false;
+                        for (String res : request.getResources()) {
+                            if (PermissionRequest.RESOURCE_AUDIO_CAPTURE.equals(res)) {
+                                needsAudio = true;
+                            }
                         }
-                    }
-                    if (needsAudio && Build.VERSION.SDK_INT >= Build.VERSION_CODES.M &&
-                        checkSelfPermission(Manifest.permission.RECORD_AUDIO) != PackageManager.PERMISSION_GRANTED) {
-                        pendingWebPermission = request;
-                        requestPermissions(new String[]{Manifest.permission.RECORD_AUDIO}, AUDIO_PERM_REQ);
-                    } else {
-                        request.grant(request.getResources());
+                        if (needsAudio && Build.VERSION.SDK_INT >= 23 &&
+                            checkSelfPermission(Manifest.permission.RECORD_AUDIO) != PackageManager.PERMISSION_GRANTED) {
+                            pendingWebPermission = request;
+                            requestPermissions(new String[]{Manifest.permission.RECORD_AUDIO}, AUDIO_PERM_REQ);
+                        } else {
+                            request.grant(request.getResources());
+                        }
                     }
                 });
             }
@@ -214,7 +271,7 @@ public class MainActivity extends Activity {
                     Intent intent = params.createIntent();
                     startActivityForResult(intent, FILE_CHOOSER_REQ);
                     return true;
-                } catch (Exception e) {
+                } catch (Throwable e) {
                     filePathCallback = null;
                     return false;
                 }
@@ -241,10 +298,10 @@ public class MainActivity extends Activity {
                         dm.enqueue(req);
                         Toast.makeText(MainActivity.this, "Downloading " + filename, Toast.LENGTH_SHORT).show();
                     }
-                } catch (Exception e) {
+                } catch (Throwable e) {
                     try {
                         startActivity(new Intent(Intent.ACTION_VIEW, Uri.parse(url)));
-                    } catch (Exception ignored) {
+                    } catch (Throwable ignored) {
                     }
                 }
             }
@@ -259,7 +316,7 @@ public class MainActivity extends Activity {
             if (net == null) return false;
             NetworkCapabilities caps = cm.getNetworkCapabilities(net);
             return caps != null && caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET);
-        } catch (Exception e) {
+        } catch (Throwable e) {
             return true;
         }
     }

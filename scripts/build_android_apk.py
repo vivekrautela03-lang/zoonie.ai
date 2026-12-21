@@ -168,7 +168,7 @@ def build_apk() -> Path:
     aligned_apk = BUILD_DIR / "aligned.apk"
     _run([zipalign, "-p", "-f", "4", str(unaligned_apk), str(aligned_apk)])
 
-    # 8. Sign with v1 + v2 + v3 APK Signature Scheme
+    # 8. Sign with v1 + v2 + v3 APK Signature Scheme (min-sdk 21 forces v1 JAR signing too for universal OEM compatibility!)
     ks = ensure_keystore()
     DOWNLOADS_DIR.mkdir(parents=True, exist_ok=True)
     PUBLIC_DOWNLOADS_DIR.mkdir(parents=True, exist_ok=True)
@@ -179,6 +179,7 @@ def build_apk() -> Path:
         "--ks-key-alias", "zoonie",
         "--ks-pass", "pass:zoonie2026",
         "--key-pass", "pass:zoonie2026",
+        "--min-sdk-version", "21",
         "--v1-signing-enabled", "true",
         "--v2-signing-enabled", "true",
         "--v3-signing-enabled", "true",
