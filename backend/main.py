@@ -43,7 +43,7 @@ app = FastAPI(
     lifespan=lifespan,
 )
 
-# Restrict CORS strictly to localhost frontend & Electron origins
+# Allow localhost, Electron, and the live ZOONIE Vercel site to talk to the user's local 127.0.0.1 backend
 app.add_middleware(
     CORSMiddleware,
     allow_origins=[
@@ -51,11 +51,14 @@ app.add_middleware(
         "http://127.0.0.1:3000",
         "http://localhost:3001",
         "http://127.0.0.1:3001",
+        "https://zoonieai.vercel.app",
         "app://zoonie",
     ],
+    allow_origin_regex=r"^https://zoonie[a-z0-9-]*\.vercel\.app$",
     allow_credentials=True,
     allow_methods=["*"],
     allow_headers=["*"],
+    allow_private_network=True,
 )
 
 app.include_router(auth_router)
