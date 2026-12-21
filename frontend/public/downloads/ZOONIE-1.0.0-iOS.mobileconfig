@@ -1,0 +1,152 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+  <key>PayloadContent</key>
+  <array>
+    <dict>
+      <key>FullScreen</key>
+      <true/>
+      <key>Icon</key>
+      <data>
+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
+      </data>
+      <key>IgnoreManifestScope</key>
+      <true/>
+      <key>IsRemovable</key>
+      <true/>
+      <key>Label</key>
+      <string>ZOONIE</string>
+      <key>PayloadDescription</key>
+      <string>Installs the standalone ZOONIE AI app directly onto your iPhone or iPad Home Screen.</string>
+      <key>PayloadDisplayName</key>
+      <string>ZOONIE App</string>
+      <key>PayloadIdentifier</key>
+      <string>com.zoonie.app.ios.clip</string>
+      <key>PayloadType</key>
+      <string>com.apple.webClip.managed</string>
+      <key>PayloadUUID</key>
+      <string>00634CA3-7288-50F9-9039-98A842E153EB</string>
+      <key>PayloadVersion</key>
+      <integer>1</integer>
+      <key>Precomposed</key>
+      <true/>
+      <key>URL</key>
+      <string>https://zoonieai.vercel.app/chat</string>
+    </dict>
+  </array>
+  <key>PayloadDescription</key>
+  <string>Installs the standalone full-screen ZOONIE Personal AI Assistant app on your iPhone or iPad.</string>
+  <key>PayloadDisplayName</key>
+  <string>ZOONIE App</string>
+  <key>PayloadIdentifier</key>
+  <string>com.zoonie.app.ios.profile</string>
+  <key>PayloadOrganization</key>
+  <string>ZOONIE</string>
+  <key>PayloadRemovalDisallowed</key>
+  <false/>
+  <key>PayloadType</key>
+  <string>Configuration</string>
+  <key>PayloadUUID</key>
+  <string>C6507DDE-B372-55EE-B1DC-7AD7B8CBC1B8</string>
+  <key>PayloadVersion</key>
+  <integer>1</integer>
+</dict>
+</plist>

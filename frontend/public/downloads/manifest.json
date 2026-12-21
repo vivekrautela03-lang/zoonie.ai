@@ -1,6 +1,6 @@
 {
   "version": "1.0.0",
-  "built_at": "2026-12-21T09:48:01.971131+00:00",
+  "built_at": "2026-12-21T12:05:02.282021+00:00",
   "core_models": [
     {
       "name": "llama3.2:3b",
@@ -35,17 +35,30 @@
   ],
   "packages": [
     {
+      "id": "android",
+      "platform": "Android",
+      "subtitle": "Android 7.0 \u2013 16 (All phones & tablets)",
+      "filename": "ZOONIE-1.0.0-Android.apk",
+      "size_bytes": 29542,
+      "size_label": "29 KB",
+      "sha256": "185dfb083905c97d8989391e9e95f739716a9522a733381a33b5a894d8653ec4",
+      "version": "1.0.0",
+      "format": "Signed Native APK",
+      "auto_installs": "Standalone Android app + Offline On-Device AI",
+      "static_url": "/downloads/ZOONIE-1.0.0-Android.apk"
+    },
+    {
       "id": "windows",
       "platform": "Windows",
       "subtitle": "Windows 10 & 11 (64-bit)",
-      "filename": "ZOONIE-1.0.0-Windows-Setup.zip",
-      "size_bytes": 24008,
-      "size_label": "23 KB",
-      "sha256": "02055d840e82e57f395341136187084b339b9ea79fdc9b762e27204d521b71a1",
+      "filename": "ZOONIE-1.0.0-Windows-Setup.exe",
+      "size_bytes": 204800,
+      "size_label": "200 KB",
+      "sha256": "398f96aa2fbed6edb31926d07f93b3dd1e84ee27c94d22119093a12f9bf0af9a",
       "version": "1.0.0",
-      "format": "All-in-One Installer",
-      "auto_installs": "App + Ollama + all 6 local models",
-      "static_url": "/downloads/ZOONIE-1.0.0-Windows-Setup.zip"
+      "format": "Native .exe Installer",
+      "auto_installs": "Standalone App + Ollama + all 6 local models",
+      "static_url": "/downloads/ZOONIE-1.0.0-Windows-Setup.exe"
     },
     {
       "id": "macos",
@@ -54,7 +67,7 @@
       "filename": "ZOONIE-1.0.0-macOS.zip",
       "size_bytes": 23843,
       "size_label": "23 KB",
-      "sha256": "e10e37e5e2e899f482bde55a994af06919be956980ce3aa99ab801a9f3c0c0d1",
+      "sha256": "7729a0111a7c37fb8652da551984df4910be86fd3fe6efbfeb09b31374db0fa4",
       "version": "1.0.0",
       "format": "macOS App Bundle",
       "auto_installs": "App + Ollama + all 6 local models",
@@ -65,13 +78,26 @@
       "platform": "Linux",
       "subtitle": "Ubuntu, Fedora, Debian, Arch (x64 / ARM64)",
       "filename": "ZOONIE-1.0.0-Linux.tar.gz",
-      "size_bytes": 21894,
+      "size_bytes": 21897,
       "size_label": "21 KB",
-      "sha256": "ad9cfdcddf3bccfbc85e821c83e5beb8ecdd4f331c8f4749f821718a21984dd2",
+      "sha256": "53dd923fabe3a7b0cc06892b4cebdd0ea256ad1529b0d61f26b025aeaa926782",
       "version": "1.0.0",
       "format": "tar.gz Package",
       "auto_installs": "App + Ollama + all 6 local models",
       "static_url": "/downloads/ZOONIE-1.0.0-Linux.tar.gz"
+    },
+    {
+      "id": "ios",
+      "platform": "iPhone & iPad",
+      "subtitle": "iOS 15+ & iPadOS (Direct App Profile)",
+      "filename": "ZOONIE-1.0.0-iOS.mobileconfig",
+      "size_bytes": 9395,
+      "size_label": "9 KB",
+      "sha256": "6c36da29f00fa46e645df79131222784f782e5ab654306e3be128d0f9ce0f799",
+      "version": "1.0.0",
+      "format": "iOS App Profile (.mobileconfig)",
+      "auto_installs": "Full-screen iOS App + Offline On-Device AI",
+      "static_url": "/downloads/ZOONIE-1.0.0-iOS.mobileconfig"
     }
   ]
 }

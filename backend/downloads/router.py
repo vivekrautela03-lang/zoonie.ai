@@ -141,7 +141,16 @@ def download_package(filename: str):
     if not target.is_relative_to(DOWNLOADS_DIR.resolve()) or not target.is_file():
         raise HTTPException(status_code=404, detail="Download package not found.")
 
-    media_type = "application/gzip" if safe.endswith(".tar.gz") else "application/zip"
+    if safe.endswith(".apk"):
+        media_type = "application/vnd.android.package-archive"
+    elif safe.endswith(".mobileconfig"):
+        media_type = "application/x-apple-aspen-config"
+    elif safe.endswith(".exe"):
+        media_type = "application/octet-stream"
+    elif safe.endswith(".tar.gz"):
+        media_type = "application/gzip"
+    else:
+        media_type = "application/zip"
     return FileResponse(
         path=str(target),
         media_type=media_type,

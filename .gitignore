@@ -45,3 +45,7 @@ storage/chroma/
 Thumbs.db
 .vscode/
 .idea/
+
+# Android build artifacts & release signing keystore
+mobile/android/build/
+mobile/android/*.keystore

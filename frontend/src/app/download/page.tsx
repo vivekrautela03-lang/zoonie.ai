@@ -25,7 +25,7 @@ import { ThemeToggle } from "@/components/ThemeToggle";
 import { API_BASE } from "@/lib/api";
 
 interface DownloadPackage {
-  id: "windows" | "macos" | "linux";
+  id: "android" | "windows" | "macos" | "linux" | "ios";
   platform: string;
   subtitle: string;
   filename: string;
@@ -108,62 +108,93 @@ const FALLBACK_MODELS: CoreModelStatus[] = [
 
 const FALLBACK_PACKAGES: DownloadPackage[] = [
   {
+    id: "android",
+    platform: "Android",
+    subtitle: "Android 7.0 – 16 (All phones & tablets)",
+    filename: "ZOONIE-1.0.0-Android.apk",
+    size_bytes: 29542,
+    size_label: "29 KB",
+    sha256: "",
+    version: "1.0.0",
+    format: "Signed Native APK",
+    auto_installs: "Standalone Android app + Offline On-Device AI",
+    download_url: "/api/downloads/file/ZOONIE-1.0.0-Android.apk",
+    static_url: "/downloads/ZOONIE-1.0.0-Android.apk",
+  },
+  {
     id: "windows",
     platform: "Windows",
     subtitle: "Windows 10 & 11 (64-bit)",
-    filename: "ZOONIE-1.0.0-Windows-Setup.zip",
-    size_bytes: 23000,
-    size_label: "23 KB",
+    filename: "ZOONIE-1.0.0-Windows-Setup.exe",
+    size_bytes: 204800,
+    size_label: "200 KB",
     sha256: "",
     version: "1.0.0",
-    format: "All-in-One Installer",
-    auto_installs: "App + Ollama + all 6 local models",
-    download_url: "/api/downloads/file/ZOONIE-1.0.0-Windows-Setup.zip",
+    format: "Native .exe Installer",
+    auto_installs: "Standalone App + Ollama + all 6 local models",
+    download_url: "/api/downloads/file/ZOONIE-1.0.0-Windows-Setup.exe",
+    static_url: "/downloads/ZOONIE-1.0.0-Windows-Setup.exe",
   },
   {
     id: "macos",
     platform: "macOS",
     subtitle: "Apple Silicon & Intel (macOS 12+)",
     filename: "ZOONIE-1.0.0-macOS.zip",
-    size_bytes: 23000,
+    size_bytes: 23843,
     size_label: "23 KB",
     sha256: "",
     version: "1.0.0",
     format: "macOS App Bundle",
     auto_installs: "App + Ollama + all 6 local models",
     download_url: "/api/downloads/file/ZOONIE-1.0.0-macOS.zip",
+    static_url: "/downloads/ZOONIE-1.0.0-macOS.zip",
   },
   {
     id: "linux",
     platform: "Linux",
-    subtitle: "Ubuntu, Fedora, Debian, Arch",
+    subtitle: "Ubuntu, Fedora, Debian, Arch (x64 / ARM64)",
     filename: "ZOONIE-1.0.0-Linux.tar.gz",
-    size_bytes: 22000,
-    size_label: "22 KB",
+    size_bytes: 21897,
+    size_label: "21 KB",
     sha256: "",
     version: "1.0.0",
     format: "tar.gz Package",
     auto_installs: "App + Ollama + all 6 local models",
     download_url: "/api/downloads/file/ZOONIE-1.0.0-Linux.tar.gz",
+    static_url: "/downloads/ZOONIE-1.0.0-Linux.tar.gz",
+  },
+  {
+    id: "ios",
+    platform: "iPhone & iPad",
+    subtitle: "iOS 15+ & iPadOS (Direct App Profile)",
+    filename: "ZOONIE-1.0.0-iOS.mobileconfig",
+    size_bytes: 9395,
+    size_label: "9 KB",
+    sha256: "",
+    version: "1.0.0",
+    format: "iOS App Profile (.mobileconfig)",
+    auto_installs: "Full-screen iOS App + Offline On-Device AI",
+    download_url: "/api/downloads/file/ZOONIE-1.0.0-iOS.mobileconfig",
+    static_url: "/downloads/ZOONIE-1.0.0-iOS.mobileconfig",
   },
 ];
 
 const FAQS = [
   {
     q: "Do I have to install Ollama or download models manually?",
-    a: "No. Running the Windows, macOS, or Linux installer checks for Ollama, installs it automatically if missing, downloads all 6 core local models (writing, coding, reasoning, vision, and document search), and adds your desktop shortcut in one pass. Anything already on your machine is skipped automatically.",
+    a: "No. Running the Windows .exe, macOS, or Linux installer checks for Ollama, installs it automatically if missing, downloads all 6 core local models (writing, coding, reasoning, vision, and document search), and adds your desktop app shortcut in one pass. On Android and iOS, tap 'Enable Offline AI' once inside the app to cache the on-device neural model.",
   },
   {
     q: "Does ZOONIE keep working when I'm offline?",
-    a: "Yes. After the first automatic setup finishes, signing in, reading past chats, searching your own PDFs, editing code in your local folders, and using voice commands all run directly on your device without internet.",
+    a: "Yes. After the first one-time model sync, signing in, reading past chats, searching your own PDFs, editing code in your local folders, and chatting all run directly on your device without internet.",
   },
   {
-    q: "How do I put ZOONIE on my iPhone, iPad, or Android phone?",
-    a: "Open this page in Safari on iOS or Chrome on Android. On Android, tap 'Install on Android' for a one-tap standalone install. On iPhone or iPad, tap Safari's Share icon and choose 'Add to Home Screen'. It opens full-screen without browser toolbars.",
+    q: "How do I install the Android APK or iPhone app?",
+    a: "On Android, tap 'Download Android APK' to download the signed ZOONIE-1.0.0-Android.apk file, open it from your Downloads notification, and tap Install — it installs as a real standalone Android app in your app drawer (not a browser extension). On iPhone or iPad, tap 'Download iOS App (.mobileconfig)', then open Settings → Profile Downloaded → Install to add the full-screen ZOONIE app directly to your Home Screen.",
   },
   {
     q: "Where do my conversations and files live?",
-    a: "Everything stays inside your local ZOONIE folder in an encrypted local SQLite database. There is no cloud account, no subscription, and no telemetry.",
+    a: "Everything stays locally on your own device (in SQLite on desktop and encrypted local IndexedDB storage on mobile). There is no cloud subscription and no telemetry.",
   },
 ];
 
@@ -260,7 +291,8 @@ export default function DownloadWebsitePage() {
 
   const packagesById: Record<string, DownloadPackage> = {};
   for (const p of catalog.packages) packagesById[p.id] = p;
-  const primaryDesktopPkg = packagesById[platform] || packagesById["windows"] || catalog.packages[0];
+  const primaryPkg = packagesById[platform] || packagesById["windows"] || catalog.packages[0];
+  const androidPkg = packagesById["android"] || FALLBACK_PACKAGES[0];
 
   const setup = catalog.local_setup;
   const modelsList = setup?.models && setup.models.length > 0 ? setup.models : FALLBACK_MODELS;
@@ -296,11 +328,15 @@ export default function DownloadWebsitePage() {
     a.click();
     a.remove();
     setDownloadNotice(
-      pkg.id === "windows"
-        ? `Downloading ${pkg.filename}. Extract it and double-click Install-ZOONIE.cmd — it installs the app, Ollama, and all 6 local models automatically.`
-        : pkg.id === "macos"
-          ? `Downloading ${pkg.filename}. Unzip and double-click Install-ZOONIE.command — it sets up Ollama, all 6 local models, and ZOONIE.app automatically.`
-          : `Downloading ${pkg.filename}. Extract and run bash install-zoonie.sh to install Ollama, all 6 local models, and your desktop launcher.`
+      pkg.id === "android"
+        ? `Downloading ${pkg.filename} (signed Android APK). Open the downloaded APK file and tap Install — if prompted, allow 'Install unknown apps' once.`
+        : pkg.id === "windows"
+          ? `Downloading ${pkg.filename}. Double-click to run — it installs the standalone ZOONIE app, Ollama, and all 6 local models automatically.`
+          : pkg.id === "ios"
+            ? `Downloading ${pkg.filename}. On iPhone or iPad, open Settings → Profile Downloaded → Install to add the full-screen ZOONIE app to your Home Screen.`
+            : pkg.id === "macos"
+              ? `Downloading ${pkg.filename}. Unzip and double-click Install-ZOONIE.command — it sets up Ollama, all 6 local models, and ZOONIE.app automatically.`
+              : `Downloading ${pkg.filename}. Extract and run bash install-zoonie.sh to install Ollama, all 6 local models, and your desktop launcher.`
     );
   };
 
@@ -368,15 +404,15 @@ export default function DownloadWebsitePage() {
   };
 
   const primaryButtonLabel =
-    platform === "macos"
-      ? "Download for macOS"
-      : platform === "linux"
-        ? "Download for Linux"
-        : platform === "ios"
-          ? "Install on iPhone & iPad"
-          : platform === "android"
-            ? "Install on Android"
-            : "Download for Windows";
+    platform === "android"
+      ? "Download Android APK"
+      : platform === "macos"
+        ? "Download for macOS"
+        : platform === "linux"
+          ? "Download for Linux"
+          : platform === "ios"
+            ? "Download iOS App (.mobileconfig)"
+            : "Download for Windows (.exe)";
 
   return (
     <div className="min-h-screen bg-[#faf8f5] dark:bg-[#111113] text-[#141413] dark:text-[#f2f1ed] transition-colors">
@@ -453,54 +489,47 @@ export default function DownloadWebsitePage() {
               runtime, and every local model automatically.
             </p>
 
-            {/* Primary Auto-Detected Download Controls */}
+            {/* Primary Auto-Detected Native Download Controls */}
             <div className="mt-9 flex flex-wrap items-center justify-center gap-3">
-              {platform === "ios" || platform === "android" ? (
-                <button
-                  type="button"
-                  onClick={() => void handleTriggerPwaInstall(platform)}
-                  className="inline-flex h-12 items-center gap-2.5 rounded-full bg-[#141413] dark:bg-[#f2f1ed] px-7 text-sm font-medium text-[#faf8f5] dark:text-[#141413] shadow-[0_8px_24px_-8px_rgba(20,20,19,0.35)] hover:opacity-92 transition cursor-pointer"
-                >
-                  {renderPlatformIcon(platform)}
-                  <span>{primaryButtonLabel}</span>
-                </button>
-              ) : (
-                <button
-                  type="button"
-                  onClick={() => primaryDesktopPkg && handleDownloadFile(primaryDesktopPkg)}
-                  className="inline-flex h-12 items-center gap-2.5 rounded-full bg-[#141413] dark:bg-[#f2f1ed] px-7 text-sm font-medium text-[#faf8f5] dark:text-[#141413] shadow-[0_8px_24px_-8px_rgba(20,20,19,0.35)] hover:opacity-92 transition cursor-pointer"
-                >
-                  {renderPlatformIcon(platform)}
-                  <span>{primaryButtonLabel}</span>
-                </button>
-              )}
-
               <button
                 type="button"
-                onClick={() => void handleTriggerPwaInstall(platform === "ios" ? "ios" : "android")}
-                className="inline-flex h-12 items-center gap-2 rounded-full border border-[#ddd9d0] dark:border-white/15 bg-white dark:bg-[#18181c] px-6 text-sm font-medium text-[#141413] dark:text-[#f2f1ed] hover:bg-[#f4f1eb] dark:hover:bg-white/8 transition cursor-pointer"
+                onClick={() => primaryPkg && handleDownloadFile(primaryPkg)}
+                className="inline-flex h-12 items-center gap-2.5 rounded-full bg-[#141413] dark:bg-[#f2f1ed] px-7 text-sm font-medium text-[#faf8f5] dark:text-[#141413] shadow-[0_8px_24px_-8px_rgba(20,20,19,0.35)] hover:opacity-92 transition cursor-pointer"
               >
-                <Smartphone className="h-4 w-4 text-[#5e5c56] dark:text-[#a6a49d]" />
-                <span>
-                  {pwaInstalled
-                    ? "Installed on this device"
-                    : canInstallPwa
-                      ? "Install Instant App"
-                      : "Install on Phone / Browser"}
-                </span>
+                {renderPlatformIcon(platform)}
+                <span>{primaryButtonLabel}</span>
               </button>
+
+              {platform !== "android" ? (
+                <button
+                  type="button"
+                  onClick={() => handleDownloadFile(androidPkg)}
+                  className="inline-flex h-12 items-center gap-2 rounded-full border border-[#ddd9d0] dark:border-white/15 bg-white dark:bg-[#18181c] px-6 text-sm font-medium text-[#141413] dark:text-[#f2f1ed] hover:bg-[#f4f1eb] dark:hover:bg-white/8 transition cursor-pointer"
+                >
+                  <AndroidMark className="h-4 w-4 text-emerald-600 dark:text-emerald-400" />
+                  <span>Download Android APK</span>
+                </button>
+              ) : (
+                <Link
+                  href="/chat"
+                  className="inline-flex h-12 items-center gap-2 rounded-full border border-[#ddd9d0] dark:border-white/15 bg-white dark:bg-[#18181c] px-6 text-sm font-medium text-[#141413] dark:text-[#f2f1ed] hover:bg-[#f4f1eb] dark:hover:bg-white/8 transition"
+                >
+                  <Globe className="h-4 w-4 text-[#5e5c56] dark:text-[#a6a49d]" />
+                  <span>Open Web App</span>
+                </Link>
+              )}
             </div>
 
             <div className="mt-5 flex flex-wrap items-center justify-center gap-x-5 gap-y-1.5 text-xs text-[#7c7972] dark:text-[#8c8982]">
-              <span>Free to download</span>
+              <span>Signed native Android APK &amp; Windows .exe</span>
               <span>·</span>
-              <span>Installs all 6 local models automatically</span>
+              <span>Standalone apps — not a browser extension</span>
               <span>·</span>
               <a
                 href="#downloads"
                 className="underline decoration-[#c8c3b8] underline-offset-4 hover:text-[#141413] dark:hover:text-white transition"
               >
-                All 6 platforms
+                All devices
               </a>
             </div>
 
@@ -698,8 +727,8 @@ export default function DownloadWebsitePage() {
                   Download for any device.
                 </h2>
                 <p className="mt-3 text-[15px] leading-relaxed text-[#5e5c56] dark:text-[#a6a49d]">
-                  Every desktop installer sets up the standalone app, Ollama runtime, and all 6
-                  offline models automatically. On phones, add ZOONIE straight to your home screen.
+                  Real standalone installers for every device — signed Android APK, clickable
+                  Windows .exe, macOS App Bundle, Linux package, and direct iOS app profile.
                 </p>
               </div>
               <p className="text-xs font-mono text-[#7c7972] dark:text-[#8c8982]">
@@ -707,10 +736,18 @@ export default function DownloadWebsitePage() {
               </p>
             </div>
 
-            {/* Desktop Platforms */}
-            <div className="mt-10 grid grid-cols-1 md:grid-cols-3 gap-5">
+            {/* All Native Device Installers + Web App (3x2 Clean Grid) */}
+            <div className="mt-10 grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-5">
               {catalog.packages.map((pkg) => {
                 const isDetected = platform === pkg.id;
+                const btnText =
+                  pkg.id === "android"
+                    ? "Download Android APK"
+                    : pkg.id === "windows"
+                      ? "Download Windows .exe"
+                      : pkg.id === "ios"
+                        ? "Download iOS Profile"
+                        : `Download ${pkg.platform}`;
                 return (
                   <div
                     key={pkg.id}
@@ -725,11 +762,15 @@ export default function DownloadWebsitePage() {
                         <div className="flex h-11 w-11 items-center justify-center rounded-xl border border-[#e8e5dd] dark:border-white/10 bg-[#faf8f5] dark:bg-[#131317]">
                           {renderPlatformIcon(pkg.id, "h-5 w-5 text-[#141413] dark:text-[#f2f1ed]")}
                         </div>
-                        {isDetected && (
+                        {isDetected ? (
                           <span className="rounded-full bg-[#141413] dark:bg-[#f2f1ed] px-2.5 py-0.5 text-[11px] font-medium text-[#faf8f5] dark:text-[#141413]">
-                            Recommended
+                            For this device
                           </span>
-                        )}
+                        ) : pkg.id === "android" ? (
+                          <span className="rounded-full bg-emerald-600/12 px-2.5 py-0.5 text-[11px] font-semibold text-emerald-700 dark:text-emerald-400">
+                            Direct APK
+                          </span>
+                        ) : null}
                       </div>
 
                       <h3 className="mt-5 text-lg font-semibold">{pkg.platform}</h3>
@@ -739,7 +780,7 @@ export default function DownloadWebsitePage() {
 
                       <div className="mt-4 rounded-xl bg-[#faf8f5] dark:bg-[#131317] border border-[#eeece6] dark:border-white/8 px-3 py-2 text-[11.5px] text-[#4c4a45] dark:text-[#c7c5be] flex items-center gap-2">
                         <PackageCheck className="h-3.5 w-3.5 shrink-0 text-emerald-600 dark:text-emerald-400" />
-                        <span>{pkg.auto_installs || "App + Ollama + all 6 local models"}</span>
+                        <span>{pkg.auto_installs || "Standalone App + Offline AI"}</span>
                       </div>
 
                       <div className="mt-3.5 flex items-center gap-2.5 text-xs text-[#7c7972] dark:text-[#8c8982]">
@@ -756,13 +797,13 @@ export default function DownloadWebsitePage() {
                         type="button"
                         onClick={() => handleDownloadFile(pkg)}
                         className={`flex h-10 w-full items-center justify-center gap-2 rounded-xl text-xs font-medium transition cursor-pointer ${
-                          isDetected
+                          isDetected || pkg.id === "android"
                             ? "bg-[#141413] dark:bg-[#f2f1ed] text-[#faf8f5] dark:text-[#141413] hover:opacity-90"
                             : "border border-[#dcd8ce] dark:border-white/15 bg-[#faf8f5] dark:bg-[#131317] hover:bg-[#efece4] dark:hover:bg-white/8"
                         }`}
                       >
                         <Download className="h-3.5 w-3.5" />
-                        <span>Download {pkg.platform}</span>
+                        <span>{btnText}</span>
                       </button>
 
                       {pkg.sha256 && (
@@ -784,70 +825,23 @@ export default function DownloadWebsitePage() {
                   </div>
                 );
               })}
-            </div>
 
-            {/* Mobile & Web Platforms */}
-            <div className="mt-5 grid grid-cols-1 md:grid-cols-3 gap-5">
-              <div className="flex flex-col justify-between rounded-2xl border border-[#e5e1d8] dark:border-white/10 bg-white dark:bg-[#18181d] p-6">
-                <div>
-                  <div className="flex h-11 w-11 items-center justify-center rounded-xl border border-[#e8e5dd] dark:border-white/10 bg-[#faf8f5] dark:bg-[#131317]">
-                    <AppleMark className="h-5 w-5" />
-                  </div>
-                  <h3 className="mt-5 text-lg font-semibold">iPhone &amp; iPad</h3>
-                  <p className="mt-1 text-xs text-[#6e6c66] dark:text-[#9a9890]">
-                    iOS 15+ · Standalone Home Screen App
-                  </p>
-                  <p className="mt-3 text-xs leading-relaxed text-[#5e5c56] dark:text-[#a6a49d]">
-                    Installs cleanly through Safari with its own icon and runs free offline models
-                    directly on your iPhone (WebGPU &amp; CPU fallback) — even in Airplane Mode.
-                  </p>
-                </div>
-                <button
-                  type="button"
-                  onClick={() => setMobileModal("ios")}
-                  className="mt-6 flex h-10 w-full items-center justify-center gap-2 rounded-xl border border-[#dcd8ce] dark:border-white/15 bg-[#faf8f5] dark:bg-[#131317] text-xs font-medium hover:bg-[#efece4] dark:hover:bg-white/8 transition cursor-pointer"
-                >
-                  <Download className="h-3.5 w-3.5" />
-                  <span>Install on iOS</span>
-                </button>
-              </div>
-
-              <div className="flex flex-col justify-between rounded-2xl border border-[#e5e1d8] dark:border-white/10 bg-white dark:bg-[#18181d] p-6">
-                <div>
-                  <div className="flex h-11 w-11 items-center justify-center rounded-xl border border-[#e8e5dd] dark:border-white/10 bg-[#faf8f5] dark:bg-[#131317]">
-                    <AndroidMark className="h-5 w-5" />
-                  </div>
-                  <h3 className="mt-5 text-lg font-semibold">Android</h3>
-                  <p className="mt-1 text-xs text-[#6e6c66] dark:text-[#9a9890]">
-                    Android 10+ · Chrome, Edge &amp; Brave
-                  </p>
-                  <p className="mt-3 text-xs leading-relaxed text-[#5e5c56] dark:text-[#a6a49d]">
-                    One-tap standalone install with free on-device Llama, Qwen, DeepSeek &amp;
-                    SmolLM2 models cached right on your phone for 100% offline chat &amp; voice.
-                  </p>
-                </div>
-                <button
-                  type="button"
-                  onClick={() => void handleTriggerPwaInstall("android")}
-                  className="mt-6 flex h-10 w-full items-center justify-center gap-2 rounded-xl border border-[#dcd8ce] dark:border-white/15 bg-[#faf8f5] dark:bg-[#131317] text-xs font-medium hover:bg-[#efece4] dark:hover:bg-white/8 transition cursor-pointer"
-                >
-                  <Download className="h-3.5 w-3.5" />
-                  <span>{pwaInstalled ? "Installed" : "Install on Android"}</span>
-                </button>
-              </div>
-
-              <div className="flex flex-col justify-between rounded-2xl border border-[#e5e1d8] dark:border-white/10 bg-white dark:bg-[#18181d] p-6">
+              {/* 6th Card: Instant Web App */}
+              <div className="flex flex-col justify-between rounded-2xl border border-[#e5e1d8] dark:border-white/10 bg-white dark:bg-[#18181d] p-6 hover:border-[#c9c4b8] dark:hover:border-white/20 transition">
                 <div>
                   <div className="flex h-11 w-11 items-center justify-center rounded-xl border border-[#e8e5dd] dark:border-white/10 bg-[#faf8f5] dark:bg-[#131317]">
                     <Globe className="h-5 w-5" />
                   </div>
-                  <h3 className="mt-5 text-lg font-semibold">Web Browser</h3>
+                  <h3 className="mt-5 text-lg font-semibold">Web App</h3>
                   <p className="mt-1 text-xs text-[#6e6c66] dark:text-[#9a9890]">
                     Chrome, Safari, Edge &amp; Firefox
                   </p>
-                  <p className="mt-3 text-xs leading-relaxed text-[#5e5c56] dark:text-[#a6a49d]">
-                    Use ZOONIE immediately right where you are, with your local account and saved
-                    history.
+                  <div className="mt-4 rounded-xl bg-[#faf8f5] dark:bg-[#131317] border border-[#eeece6] dark:border-white/8 px-3 py-2 text-[11.5px] text-[#4c4a45] dark:text-[#c7c5be] flex items-center gap-2">
+                    <Smartphone className="h-3.5 w-3.5 shrink-0 text-[#5b5ce6]" />
+                    <span>Zero install · Instant Online + Offline AI</span>
+                  </div>
+                  <p className="mt-3.5 text-xs leading-relaxed text-[#5e5c56] dark:text-[#a6a49d]">
+                    Launch ZOONIE right away on any computer or phone without downloading a package.
                   </p>
                 </div>
                 <Link

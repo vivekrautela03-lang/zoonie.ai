@@ -1,0 +1,9 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <style name="ZoonieTheme" parent="@android:style/Theme.DeviceDefault.Light.NoActionBar">
+        <item name="android:windowBackground">@color/zoonie_bg</item>
+        <item name="android:statusBarColor">@color/zoonie_bg</item>
+        <item name="android:navigationBarColor">@color/zoonie_bg</item>
+        <item name="android:windowLightStatusBar">true</item>
+    </style>
+</resources>

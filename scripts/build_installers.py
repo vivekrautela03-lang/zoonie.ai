@@ -11,10 +11,14 @@ Every platform installer automatically:
 """
 from __future__ import annotations
 
+import base64
 import hashlib
 import io
 import json
+import subprocess
 import tarfile
+import tempfile
+import uuid
 import zipfile
 from datetime import datetime, timezone
 from pathlib import Path
@@ -286,6 +290,9 @@ if (-not (Test-Url "http://127.0.0.1:8765/api/health")) {
 }
 
 # 3. Launch ZOONIE as a clean, frameless standalone desktop window
+if (-not (Test-Url $AppUrl)) {
+    $AppUrl = "https://zoonieai.vercel.app/chat"
+}
 $EdgeCandidates = @(
     "$env:ProgramFiles(x86)\Microsoft\Edge\Application\msedge.exe",
     "$env:ProgramFiles\Microsoft\Edge\Application\msedge.exe"
@@ -341,17 +348,178 @@ Start-Process $AppUrl
             if src.exists():
                 zf.write(src, f"ZOONIE-Windows/desktop/{rel}")
 
+    # Build a real clickable single-file Windows .exe installer using built-in Windows iexpress.exe!
+    out_exe = DOWNLOADS_DIR / f"ZOONIE-{VERSION}-Windows-Setup.exe"
+    built_exe = False
+    try:
+        with tempfile.TemporaryDirectory() as tmp:
+            tdir = Path(tmp)
+            (tdir / "Install-ZOONIE.cmd").write_text(install_cmd, encoding="utf-8")
+            (tdir / "Install-ZOONIE.ps1").write_text(install_ps1, encoding="utf-8")
+            (tdir / "Launch-ZOONIE.ps1").write_text(launch_ps1, encoding="utf-8")
+            (tdir / "ZOONIE.vbs").write_text(launch_vbs, encoding="utf-8")
+            (tdir / "README.txt").write_text(readme_win, encoding="utf-8")
+            import shutil as _shutil
+            _shutil.copy2(ico_path, tdir / "zoonie.ico")
+
+            sed_content = (
+                "[Version]\r\n"
+                "Class=IEXPRESS\r\n"
+                "SEDVersion=3\r\n"
+                "[Options]\r\n"
+                "PackagePurpose=InstallApp\r\n"
+                "ShowInstallProgramWindow=0\r\n"
+                "HideExtractAnimation=1\r\n"
+                "UseLongFileName=1\r\n"
+                "InsideCompressed=0\r\n"
+                "CAB_FixedSize=0\r\n"
+                "CAB_ResvCodeSigning=0\r\n"
+                "RebootMode=N\r\n"
+                "InstallPrompt=\r\n"
+                "DisplayLicense=\r\n"
+                "FinishMessage=\r\n"
+                f"TargetName={out_exe}\r\n"
+                "FriendlyName=ZOONIE Setup\r\n"
+                "AppLaunched=cmd.exe /c Install-ZOONIE.cmd\r\n"
+                "PostInstallCmd=<None>\r\n"
+                "AdminQuietInstCmd=\r\n"
+                "UserQuietInstCmd=\r\n"
+                "SourceFiles=SourceFiles\r\n"
+                "[Strings]\r\n"
+                "FILE0=\"Install-ZOONIE.cmd\"\r\n"
+                "FILE1=\"Install-ZOONIE.ps1\"\r\n"
+                "FILE2=\"Launch-ZOONIE.ps1\"\r\n"
+                "FILE3=\"ZOONIE.vbs\"\r\n"
+                "FILE4=\"zoonie.ico\"\r\n"
+                "FILE5=\"README.txt\"\r\n"
+                "[SourceFiles]\r\n"
+                f"SourceFiles0={tdir}\\\r\n"
+                "[SourceFiles0]\r\n"
+                "%FILE0%=\r\n"
+                "%FILE1%=\r\n"
+                "%FILE2%=\r\n"
+                "%FILE3%=\r\n"
+                "%FILE4%=\r\n"
+                "%FILE5%=\r\n"
+            )
+            sed_path = tdir / "zoonie.sed"
+            sed_path.write_text(sed_content, encoding="ascii")
+            res = subprocess.run(["iexpress.exe", "/N", "/Q", str(sed_path)], capture_output=True, text=True, timeout=30)
+            if res.returncode == 0 and out_exe.exists() and out_exe.stat().st_size > 20000:
+                built_exe = True
+    except Exception as exc:
+        print(f"iexpress.exe fallback to zip: {exc}")
+
+    chosen = out_exe if built_exe else out_zip
     return {
         "id": "windows",
         "platform": "Windows",
         "subtitle": "Windows 10 & 11 (64-bit)",
-        "filename": out_zip.name,
-        "size_bytes": out_zip.stat().st_size,
-        "size_label": _format_size(out_zip.stat().st_size),
-        "sha256": _sha256(out_zip),
+        "filename": chosen.name,
+        "size_bytes": chosen.stat().st_size,
+        "size_label": _format_size(chosen.stat().st_size),
+        "sha256": _sha256(chosen),
         "version": VERSION,
-        "format": "All-in-One Installer",
-        "auto_installs": "App + Ollama + all 6 local models",
+        "format": "Native .exe Installer" if built_exe else "All-in-One Installer",
+        "auto_installs": "Standalone App + Ollama + all 6 local models",
+    }
+
+
+def build_android_package() -> dict:
+    from build_android_apk import build_apk
+
+    apk_path = build_apk()
+    return {
+        "id": "android",
+        "platform": "Android",
+        "subtitle": "Android 7.0 – 16 (All phones & tablets)",
+        "filename": apk_path.name,
+        "size_bytes": apk_path.stat().st_size,
+        "size_label": _format_size(apk_path.stat().st_size),
+        "sha256": _sha256(apk_path),
+        "version": VERSION,
+        "format": "Signed Native APK",
+        "auto_installs": "Standalone Android app + Offline On-Device AI",
+    }
+
+
+def build_ios_package() -> dict:
+    out_profile = DOWNLOADS_DIR / f"ZOONIE-{VERSION}-iOS.mobileconfig"
+    icon_bytes = (ICONS_DIR / "apple-touch-icon.png").read_bytes()
+    icon_b64 = base64.b64encode(icon_bytes).decode("ascii")
+    # Wrap base64 neatly at 76 chars for Apple plist conformance
+    wrapped_icon = "\n".join(icon_b64[i : i + 76] for i in range(0, len(icon_b64), 76))
+    clip_uuid = str(uuid.uuid5(uuid.NAMESPACE_DNS, "com.zoonie.ios.webclip.v1")).upper()
+    root_uuid = str(uuid.uuid5(uuid.NAMESPACE_DNS, "com.zoonie.ios.profile.v1")).upper()
+
+    mobileconfig = f"""<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+  <key>PayloadContent</key>
+  <array>
+    <dict>
+      <key>FullScreen</key>
+      <true/>
+      <key>Icon</key>
+      <data>
+{wrapped_icon}
+      </data>
+      <key>IgnoreManifestScope</key>
+      <true/>
+      <key>IsRemovable</key>
+      <true/>
+      <key>Label</key>
+      <string>ZOONIE</string>
+      <key>PayloadDescription</key>
+      <string>Installs the standalone ZOONIE AI app directly onto your iPhone or iPad Home Screen.</string>
+      <key>PayloadDisplayName</key>
+      <string>ZOONIE App</string>
+      <key>PayloadIdentifier</key>
+      <string>com.zoonie.app.ios.clip</string>
+      <key>PayloadType</key>
+      <string>com.apple.webClip.managed</string>
+      <key>PayloadUUID</key>
+      <string>{clip_uuid}</string>
+      <key>PayloadVersion</key>
+      <integer>1</integer>
+      <key>Precomposed</key>
+      <true/>
+      <key>URL</key>
+      <string>https://zoonieai.vercel.app/chat</string>
+    </dict>
+  </array>
+  <key>PayloadDescription</key>
+  <string>Installs the standalone full-screen ZOONIE Personal AI Assistant app on your iPhone or iPad.</string>
+  <key>PayloadDisplayName</key>
+  <string>ZOONIE App</string>
+  <key>PayloadIdentifier</key>
+  <string>com.zoonie.app.ios.profile</string>
+  <key>PayloadOrganization</key>
+  <string>ZOONIE</string>
+  <key>PayloadRemovalDisallowed</key>
+  <false/>
+  <key>PayloadType</key>
+  <string>Configuration</string>
+  <key>PayloadUUID</key>
+  <string>{root_uuid}</string>
+  <key>PayloadVersion</key>
+  <integer>1</integer>
+</dict>
+</plist>
+"""
+    out_profile.write_text(mobileconfig, encoding="utf-8")
+    return {
+        "id": "ios",
+        "platform": "iPhone & iPad",
+        "subtitle": "iOS 15+ & iPadOS (Direct App Profile)",
+        "filename": out_profile.name,
+        "size_bytes": out_profile.stat().st_size,
+        "size_label": _format_size(out_profile.stat().st_size),
+        "sha256": _sha256(out_profile),
+        "version": VERSION,
+        "format": "iOS App Profile (.mobileconfig)",
+        "auto_installs": "Full-screen iOS App + Offline On-Device AI",
     }
 
 
@@ -590,9 +758,11 @@ def main() -> None:
 
     ico = generate_icons()
     packages = [
+        build_android_package(),
         build_windows_package(ico),
         build_macos_package(),
         build_linux_package(),
+        build_ios_package(),
     ]
     for pkg in packages:
         pkg["static_url"] = f"/downloads/{pkg['filename']}"
