@@ -134,6 +134,100 @@ export function routeTaskAutomatically(
   };
 }
 
+const PURE_CONTEXT_FOLLOWUP_RE =
+  /^(?:(?:please\s+)?(?:explain|say|write|summarize|summarise|simplify|shorten|expand|translate|rewrite|rephrase|convert|format|list)\s+(?:that|this|it|above|the above|what you (?:just )?said|our chat|previous)|make (?:it|that|this) (?:shorter|longer|simpler|clearer|easier|better|funnier|formal|casual)|(?:give|show)\s+(?:me\s+)?(?:\d+\s+)?(?:bullet points?|points?|examples?|steps?|summary)\s*(?:of\s+(?:that|this|it|above))?|(?:what|which)\s+(?:did i|was my)\s+(?:ask|say)|can you clarify|elaborate|go on|continue|tell me more about that)\b/i;
+
+const PRONOUN_FOLLOWUP_RE =
+  /\b(it|its|he|him|his|she|her|hers|they|them|their|that|this|those|these|there)\b/i;
+
+function extractTopicAnchor(text: string): string {
+  return text
+    .replace(
+      /^(?:(?:can\s+you|could\s+you|please)\s+)*(?:(?:show|give|find|get)\s+(?:me\s+)?(?:some\s+|a\s+)?(?:pictures?|photos?|images?)\s+(?:of\s+)?|what\s+is\s+|what's\s+|who\s+is\s+|where\s+is\s+|when\s+was\s+|tell\s+me\s+about\s+|explain\s+|define\s+|describe\s+|how\s+does\s+|why\s+does\s+)/i,
+      ""
+    )
+    .replace(/\b(?:in\s+\d+\s+(?:sentences?|words?|lines?)|briefly|simply|please)\b/gi, "")
+    .replace(/[?!.,]+$/g, "")
+    .replace(/\s+/g, " ")
+    .trim()
+    .slice(0, 64);
+}
+
+/**
+ * Resolves follow-up questions using previous conversation context so live web search
+ * understands pronouns ("who built it?", "how old is he?") and skips web search entirely
+ * when the user is only asking to reason over or transform previous chat messages.
+ */
+export function buildContextualSearchQuery(
+  prompt: string,
+  history: Array<{ role: string; content: string }>,
+  planNeedsWeb: boolean
+): { shouldSearch: boolean; query: string } {
+  const clean = prompt.trim();
+  if (!clean || PURE_CONTEXT_FOLLOWUP_RE.test(clean)) {
+    return { shouldSearch: false, query: "" };
+  }
+
+  const prevUserMsgs = history.filter((m) => m.role === "user" && m.content.trim().length > 2);
+  const lastTopicRaw = prevUserMsgs.length > 0 ? prevUserMsgs[prevUserMsgs.length - 1].content : "";
+  const topicAnchor = lastTopicRaw ? extractTopicAnchor(lastTopicRaw) : "";
+
+  const isContextualFollowup =
+    Boolean(topicAnchor) &&
+    (PRONOUN_FOLLOWUP_RE.test(clean) || clean.split(/\s+/).length <= 5) &&
+    !clean.toLowerCase().includes(topicAnchor.toLowerCase());
+
+  if (!planNeedsWeb && !isContextualFollowup) {
+    return { shouldSearch: false, query: "" };
+  }
+
+  // Only trigger search on a follow-up if the follow-up asks a factual question (who/when/where/how/what/why/price/etc.)
+  const asksFact =
+    planNeedsWeb ||
+    /\b(who|when|where|how (?:old|tall|big|far|much|many|long)|what (?:year|date|country|city|is|are|was|were)|why was|built|invented|discovered|founded|born|died|population|capital|distance|height|size|price|latest|current)\b/i.test(
+      clean
+    );
+
+  if (!asksFact) {
+    return { shouldSearch: false, query: "" };
+  }
+
+  const query = isContextualFollowup ? `${topicAnchor} ${clean}` : clean;
+  return { shouldSearch: true, query };
+}
+
+/**
+ * Instructs the LLM to apply logic + full previous context and SELECT only the relevant facts
+ * from web search results — never dumping raw web snippets mechanically.
+ */
+export function buildWebReasoningSystemPrompt(
+  basePrompt: string,
+  webSources?: Array<{ title: string; url?: string; snippet: string }>
+): string {
+  let sys =
+    basePrompt +
+    "\n\nCore Reasoning Rules:\n" +
+    "- Always read and use the full previous conversation context so follow-up questions ('it', 'he', 'that', 'compare them', 'explain simpler') make complete logical sense.\n" +
+    "- Understand the user's exact question and intent before answering, and follow any requested format or length limit.";
+
+  if (webSources && webSources.length > 0) {
+    const notes = webSources
+      .slice(0, 4)
+      .map((w, i) => `[${i + 1}] ${w.title}: ${w.snippet.slice(0, 260)}`)
+      .join("\n");
+    sys +=
+      "\n\nBackground Live Web Notes (optional reference ONLY):\n" +
+      notes +
+      "\n\nHow to use these web notes:\n" +
+      "- YOU decide what actually answers the user's specific question using logic and prior conversation context.\n" +
+      "- Do NOT copy-paste raw snippets or dump a list of search results.\n" +
+      "- Completely ignore any web note that is off-topic or unrelated to the user's question.\n" +
+      "- Synthesize a clear, direct, natural answer in your own words.";
+  }
+
+  return sys;
+}
+
 // Track anonymous Pollinations cooldown so consecutive messages skip straight to fast fallback in 0ms!
 let pollinationsCooldownUntil = 0;
 

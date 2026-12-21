@@ -49,7 +49,12 @@ import {
   streamMobileChat,
 } from "@/lib/mobileLocalAI";
 import { answerWithZeroDownloadOfflineEngine } from "@/lib/offlineFallbackEngine";
-import { routeTaskAutomatically, tryDirectBrowserOnlineLLM } from "@/lib/agentRouter";
+import {
+  buildContextualSearchQuery,
+  buildWebReasoningSystemPrompt,
+  routeTaskAutomatically,
+  tryDirectBrowserOnlineLLM,
+} from "@/lib/agentRouter";
 import { appendOfflineMessage, saveOfflineConversation } from "@/lib/offlineStore";
 import type {
   ActiveSection,
@@ -480,16 +485,16 @@ export function ChatWorkspace({
     const thinkStart = performance.now();
 
     try {
-      let sys = plan.systemPrompt;
-      if (opts?.preFetchedWebSources && opts.preFetchedWebSources.length > 0) {
-        sys +=
-          "\n\nLive Internet Search Results (use these facts to answer accurately):\n" +
-          opts.preFetchedWebSources.map((w, i) => `[${i + 1}] ${w.title}: ${w.snippet}`).join("\n");
-      }
+      const sys = buildWebReasoningSystemPrompt(plan.systemPrompt, opts?.preFetchedWebSources);
 
+      // Preserve full recent conversation context (up to 10 turns, compactly trimmed to fit 2048 token budget)
+      const recentHistory = messages.slice(-10).map((m) => ({
+        role: m.role as "user" | "assistant",
+        content: m.content.length > 520 ? m.content.slice(0, 520) + "…" : m.content,
+      }));
       const historyMsgs: Array<{ role: "system" | "user" | "assistant"; content: string }> = [
         { role: "system", content: sys },
-        ...messages.slice(-4).map((m) => ({ role: m.role as "user" | "assistant", content: m.content })),
+        ...recentHistory,
       ];
       if (action === "continue") {
         historyMsgs.push({ role: "user", content: "Continue directly from where you left off." });
@@ -500,7 +505,7 @@ export function ChatWorkspace({
       const res = await streamMobileChat(historyMsgs, {
         modelId: chosenDeviceModel,
         temperature: plan.temperature,
-        maxTokens: Math.min(plan.maxTokens, 320),
+        maxTokens: Math.min(plan.maxTokens, 400),
         signal: ctrl.signal,
         onLoadProgress: (info) => {
           setStatusText(`${plan.label} · ${info.text} (${info.percent}%)`);
@@ -672,23 +677,34 @@ export function ChatWorkspace({
     let webSources: WebSource[] = [];
     let webImages: WebImage[] = [];
     try {
-      // 1. Live internet search + inline pictures + instant check (greetings/math/live weather) via /api/search
-      // Skip web search on pure coding/writing prompts so they start answering immediately!
+      // 1. Context-aware web search: resolves follow-ups ("who built it?") from previous messages
+      //    and skips search completely for pure logic / summary / follow-up requests!
       const isShortInstantCandidate =
         content.length <= 42 &&
         (/^(hi|hello|hey|yo|good |namaste|hii+|heyy+)/i.test(content) ||
           /\d+\s*[+\-*/x×]\s*\d+/.test(content) ||
           /\bweather\b/i.test(content));
 
-      if (action === "send" && (plan.needsWebSearch || isShortInstantCandidate)) {
+      const ctxSearch = buildContextualSearchQuery(
+        content,
+        messages.map((m) => ({ role: m.role, content: m.content })),
+        plan.needsWebSearch
+      );
+      const shouldRunSearch = action === "send" && (ctxSearch.shouldSearch || isShortInstantCandidate);
+
+      if (shouldRunSearch) {
         try {
+          const searchQuery = ctxSearch.shouldSearch ? ctxSearch.query : content;
           const sr = await apiFetch<{
             instant: { text: string; model: string; webSources?: WebSource[] } | null;
             results: WebSource[];
             images?: WebImage[];
           }>("/api/search", {
             method: "POST",
-            body: JSON.stringify({ query: content, include_images: plan.wantsImages }),
+            body: JSON.stringify({
+              query: searchQuery,
+              include_images: plan.wantsImages && ctxSearch.shouldSearch,
+            }),
           });
           if (sr.instant) {
             const aMsg: ChatMessage = {
@@ -709,31 +725,26 @@ export function ChatWorkspace({
             setStatusText("");
             return;
           }
-          if (plan.needsWebSearch && Array.isArray(sr.results)) {
+          if (ctxSearch.shouldSearch && Array.isArray(sr.results)) {
             webSources = sr.results;
             setStreamingWebSources(webSources);
           }
-          if (plan.wantsImages && Array.isArray(sr.images) && sr.images.length > 0) {
+          if (plan.wantsImages && ctxSearch.shouldSearch && Array.isArray(sr.images) && sr.images.length > 0) {
             webImages = sr.images;
             setStreamingWebImages(webImages);
           }
         } catch {
-          // proceed without search if /api/search fails
+          // proceed cleanly without web search if /api/search fails
         }
       }
 
-      // 2. Direct browser -> Online Free LLM (user's own IP, grounded with live internet sources!)
-      setStatusText(webSources.length > 0 ? `${plan.label} · Synthesizing ${webSources.length} web sources...` : `${plan.label} · Answering...`);
-      let sys = plan.systemPrompt;
-      if (webSources.length > 0) {
-        sys +=
-          "\n\nLive Internet Search Results (answer accurately from these fresh results and cite titles naturally):\n" +
-          webSources.map((w, i) => `[${i + 1}] ${w.title}: ${w.snippet} (${w.url})`).join("\n");
-      }
+      // 2. LLM-First Reasoning & Web Synthesis (full previous context + live web notes — NEVER dumps raw snippets!)
+      setStatusText(webSources.length > 0 ? `${plan.label} · Reasoning over web & context...` : `${plan.label} · Thinking...`);
+      const sys = buildWebReasoningSystemPrompt(plan.systemPrompt, webSources);
 
       const llmMsgs: Array<{ role: "system" | "user" | "assistant"; content: string }> = [
         { role: "system", content: sys },
-        ...messages.slice(-8).map((m) => ({ role: m.role as "user" | "assistant", content: m.content })),
+        ...messages.slice(-12).map((m) => ({ role: m.role as "user" | "assistant", content: m.content })),
         { role: "user", content: action === "continue" ? "Continue directly from where you left off." : content },
       ];
 
@@ -773,45 +784,8 @@ export function ChatWorkspace({
         return;
       }
 
-      // 3. If free online cloud is on cooldown:
-      //    - If user asked for pictures/visual web facts AND we have live photos/web sources, deliver them cleanly in <1s!
-      //    - Else if user ALREADY has an on-device model cached in IndexedDB, answer immediately on-device!
-      //    - Else seamlessly load the lightweight ~198 MB on-device AI (WebGPU IndexedDB -> WASM fallback)!
-      const hasCachedDeviceModel = getSavedCachedModelIds().length > 0;
-      const preferInstantVisualWeb =
-        (webImages.length > 0 || (!hasCachedDeviceModel && webSources.length > 0)) &&
-        plan.kind !== "code" &&
-        plan.kind !== "writer";
-
-      if (preferInstantVisualWeb && (webSources.length > 0 || webImages.length > 0)) {
-        const lead = webSources[0];
-        const extras = webSources.slice(1, 4);
-        let ans = lead ? `### ${lead.title}\n${lead.snippet}\n` : `Here are pictures for **${content}**.`;
-        if (extras.length > 0) {
-          ans += `\n**More from the web:**\n` + extras.map((h) => `- **[${h.title}](${h.url})** — ${h.snippet}`).join("\n");
-        }
-        const aMsg: ChatMessage = {
-          id: `a_${Date.now()}`,
-          conversation_id: conv.id,
-          role: "assistant",
-          content: ans,
-          model_name: `${plan.label} · Live Web`,
-          tokens_generated: Math.ceil(ans.length / 4),
-          latency_ms: 450,
-          metadata: { web_sources: webSources, web_images: webImages },
-          created_at: new Date().toISOString(),
-          updated_at: new Date().toISOString(),
-        };
-        appendOfflineMessage(conv.id, aMsg);
-        onMessagesChange((prev) => [...prev, aMsg]);
-        setStreaming(false);
-        setStatusText("");
-        setStreamingWebImages([]);
-        void onRefreshConversations();
-        return;
-      }
-
-      // Seamless automatic handoff to fast On-Device Offline AI (~198 MB SmolLM2-360M / Qwen2.5-Coder-0.5B)
+      // 3. When free online cloud is on cooldown, ALWAYS synthesize through our real LLM (ZOONIE Offline Omni)
+      //    with the full previous conversation history + live web notes — NEVER dump raw search snippets directly!
       setStreaming(false);
       await runOnDeviceMobileChat(conv, content, modeToUse, action, {
         skipUserMessage: true,

@@ -694,13 +694,13 @@ async function handleRequest(req: Request, segments: string[]) {
       }
 
       let sysPrompt =
-        "You are ZOONIE, a fast, helpful, warm personal AI assistant. Answer directly, clearly, and concisely in clean Markdown without filler.";
+        "You are ZOONIE, an intelligent, thoughtful personal AI assistant. Carefully understand the user's question, logic, and the full previous conversation context before answering in clean Markdown without filler.";
       if (mode === "code" || String(body.model || "") === "zoonie:coder") {
         sysPrompt += " Write complete, clean, directly runnable code in fenced code blocks.";
       }
       if (webSources.length > 0) {
         sysPrompt +=
-          "\n\nLive Internet Search Results (use these to give an accurate, up-to-date answer and cite source titles naturally):\n" +
+          "\n\nBackground Live Web Notes (optional reference ONLY — YOU decide what actually answers the question; do NOT copy-paste raw snippets or dump search lists, and ignore any off-topic web hits):\n" +
           webSources.map((w, i) => `[${i + 1}] ${w.title}: ${w.snippet} (${w.url})`).join("\n");
       }
 

@@ -840,11 +840,19 @@ async def websocket_chat(websocket: WebSocket):
                             "web_images": [],
                         }
                     )
+                    # Enrich follow-up queries with prior user topic when the message uses pronouns like "it/he/she/that"
+                    search_query = cleaned_prompt
+                    prev_users = [m.content for m in history if m.role == "user" and m.content.strip() != cleaned_prompt]
+                    if prev_users and re.search(r"\b(it|its|he|him|his|she|her|they|them|their|that|this)\b", cleaned_prompt, re.IGNORECASE):
+                        anchor = re.sub(r"^(?:what is|who is|tell me about|explain|show me pictures of)\s+", "", prev_users[-1].strip(), flags=re.IGNORECASE)[:60].strip()
+                        if anchor and anchor.lower() not in cleaned_prompt.lower():
+                            search_query = f"{anchor} {cleaned_prompt}"
+
                     try:
                         web_sources, web_images = await asyncio.wait_for(
                             asyncio.gather(
-                                search_web_free(cleaned_prompt, max_results=4),
-                                search_web_images_free(cleaned_prompt, max_images=4),
+                                search_web_free(search_query, max_results=4),
+                                search_web_images_free(search_query, max_images=4),
                             ),
                             timeout=4.0,
                         )
@@ -856,9 +864,10 @@ async def websocket_chat(websocket: WebSocket):
                             for i, w in enumerate(web_sources)
                         )
                         system_prompt += (
-                            "\n\nLive Web Search Results (fetched just now because Web Assist is ON):\n"
+                            "\n\nBackground Live Web Notes (optional reference ONLY):\n"
                             + web_ctx
-                            + "\n\nUse these fresh web results to provide an accurate, up-to-date answer like ChatGPT Search. Cite source titles naturally when referencing web facts."
+                            + "\n\nUse your own reasoning and the full previous conversation context to decide which facts from these notes actually answer the user's specific question. "
+                            "Do NOT copy-paste raw search snippets or dump a list of results. Ignore any unrelated web hits completely and answer clearly in your own words."
                         )
 
             if profile and profile.get("system_addon"):
