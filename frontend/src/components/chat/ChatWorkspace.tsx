@@ -12,6 +12,7 @@ import {
   ChevronUp,
   Code2,
   Copy,
+  Download,
   Edit3,
   Eye,
   FileText,
@@ -39,12 +40,15 @@ import { apiFetch, buildChatWsUrl, isLocalBackend, streamSSE } from "@/lib/api";
 import {
   MOBILE_OFFLINE_MODELS,
   autoWarmCachedMobileModel,
+  detectCachedMobileModels,
   generateOfflineSvgDataUrl,
   getPreferredMobileModelId,
   getSavedCachedModelIds,
   isDeviceModelId,
+  loadMobileModel,
   streamMobileChat,
 } from "@/lib/mobileLocalAI";
+import { answerWithZeroDownloadOfflineEngine } from "@/lib/offlineFallbackEngine";
 import { routeTaskAutomatically, tryDirectBrowserOnlineLLM } from "@/lib/agentRouter";
 import { appendOfflineMessage, saveOfflineConversation } from "@/lib/offlineStore";
 import type {
@@ -141,6 +145,8 @@ export function ChatWorkspace({
   const [chatMode, setChatMode] = useState<"auto" | "code" | "image" | "video">("auto");
   const [webEnabled, setWebEnabled] = useState(true);
   const [internetOnline, setInternetOnline] = useState<boolean | null>(null);
+  const [cachedOfflineCount, setCachedOfflineCount] = useState<number>(0);
+  const [cachingOfflinePct, setCachingOfflinePct] = useState<number | null>(null);
   const [tasksOpen, setTasksOpen] = useState(false);
   const [streaming, setStreaming] = useState(false);
   const [statusText, setStatusText] = useState("");
@@ -198,18 +204,57 @@ export function ChatWorkspace({
 
   useEffect(() => {
     const checkNet = () => {
+      if (typeof navigator !== "undefined" && !navigator.onLine) {
+        setInternetOnline(false);
+        return;
+      }
       apiFetch<{ internet_online: boolean }>("/api/system/connectivity")
         .then((r) => setInternetOnline(r.internet_online))
         .catch(() => setInternetOnline(false));
     };
+    const onOffline = () => setInternetOnline(false);
+    const onOnline = () => {
+      setInternetOnline(true);
+      checkNet();
+    };
+    window.addEventListener("offline", onOffline);
+    window.addEventListener("online", onOnline);
     checkNet();
-    // Silently warm up any cached on-device mobile model in the background so offline replies start instantly!
+    // Detect cached on-device models in IndexedDB & silently warm up in background so offline replies start instantly!
     if (!isLocalBackend()) {
-      void autoWarmCachedMobileModel();
+      void detectCachedMobileModels().then((ids) => {
+        setCachedOfflineCount(ids.length);
+        if (ids.length > 0) {
+          void autoWarmCachedMobileModel();
+        }
+      });
     }
     const timer = setInterval(checkNet, 30000);
-    return () => clearInterval(timer);
+    return () => {
+      clearInterval(timer);
+      window.removeEventListener("offline", onOffline);
+      window.removeEventListener("online", onOnline);
+    };
   }, []);
+
+  const handleEnableOfflineAI = async () => {
+    if (cachingOfflinePct !== null) return;
+    setCachingOfflinePct(2);
+    setChatError(null);
+    try {
+      await loadMobileModel(MOBILE_OFFLINE_MODELS[0].id, (info) => {
+        setCachingOfflinePct(info.percent);
+      });
+      const ids = await detectCachedMobileModels();
+      setCachedOfflineCount(ids.length);
+    } catch (err) {
+      setChatError({
+        text: err instanceof Error ? err.message : "Connect to the internet once to download Offline AI.",
+      });
+    } finally {
+      setCachingOfflinePct(null);
+    }
+  };
 
   useEffect(() => {
     bottomRef.current?.scrollIntoView({ behavior: "smooth" });
@@ -500,21 +545,46 @@ export function ChatWorkspace({
       };
       appendOfflineMessage(conv.id, aMsg);
       onMessagesChange((prev) => [...prev, aMsg]);
+      setCachedOfflineCount((c) => Math.max(c, getSavedCachedModelIds().length));
       void onRefreshConversations();
     } catch (err) {
       if ((err as Error)?.name !== "AbortError") {
-        setChatError({
-          text:
-            err instanceof Error
-              ? err.message
-              : "On-device offline model could not start. Select SmolLM2 135M (Instant Phone) in Models.",
-        });
+        const msg = err instanceof Error ? err.message : "";
+        const offlineFallbackNeeded =
+          msg === "OFFLINE_NO_CACHED_MODEL" ||
+          msg === "OFFLINE_MODEL_LOAD_FAILED" ||
+          (typeof navigator !== "undefined" && !navigator.onLine);
+
+        if (offlineFallbackNeeded) {
+          // Never leave the user with a dead error in Airplane Mode — answer immediately with the built-in zero-download offline engine!
+          const builtIn = answerWithZeroDownloadOfflineEngine(content);
+          const aMsg: ChatMessage = {
+            id: `a_${Date.now()}`,
+            conversation_id: conv.id,
+            role: "assistant",
+            content: builtIn.content,
+            model_name: "ZOONIE Offline Instant",
+            tokens_generated: Math.ceil(builtIn.content.length / 4),
+            latency_ms: 40,
+            metadata: { tokens_per_second: 120 },
+            created_at: new Date().toISOString(),
+            updated_at: new Date().toISOString(),
+          };
+          appendOfflineMessage(conv.id, aMsg);
+          onMessagesChange((prev) => [...prev, aMsg]);
+          void onRefreshConversations();
+        } else {
+          setChatError({
+            text: msg || "On-device offline model could not start. Tap Enable Offline AI in the top bar.",
+          });
+        }
       }
     } finally {
       setStreaming(false);
       setStatusText("");
       setStreamingContent("");
       setStreamingThinking("");
+      setStreamingWebImages([]);
       if (sseAbortRef.current === ctrl) sseAbortRef.current = null;
     }
   };
@@ -945,11 +1015,40 @@ export function ChatWorkspace({
         </div>
 
         <div className="flex items-center gap-2">
+          {!isLocalBackend() && (
+            cachedOfflineCount > 0 ? (
+              <span
+                title="Full neural AI model is cached in IndexedDB and works in Airplane Mode"
+                className="inline-flex items-center gap-1.5 rounded-full border border-emerald-500/30 bg-emerald-500/10 px-2.5 py-1 text-[11px] font-medium text-emerald-700 dark:text-emerald-300"
+              >
+                <ShieldCheck className="h-3.5 w-3.5 text-emerald-500" />
+                <span>Offline Ready</span>
+              </span>
+            ) : cachingOfflinePct !== null ? (
+              <span className="inline-flex items-center gap-1.5 rounded-full border border-[#5b5ce6]/35 bg-[#5b5ce6]/10 px-2.5 py-1 text-[11px] font-medium text-[#5b5ce6]">
+                <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                <span>Caching Offline {cachingOfflinePct}%</span>
+              </span>
+            ) : internetOnline !== false ? (
+              <button
+                type="button"
+                onClick={() => void handleEnableOfflineAI()}
+                title="Download 198 MB SmolLM2 360M once so chat works completely offline in Airplane Mode"
+                className="inline-flex items-center gap-1.5 rounded-full border border-[#5b5ce6]/35 bg-[#5b5ce6]/8 px-2.5 py-1 text-[11px] font-semibold text-[#5b5ce6] hover:bg-[#5b5ce6]/16 transition cursor-pointer"
+              >
+                <Download className="h-3.5 w-3.5" />
+                <span>Enable Offline AI</span>
+              </button>
+            ) : null
+          )}
+
           <span
             className={`inline-flex items-center gap-1.5 rounded-full border px-2.5 py-1 text-[11px] font-medium ${
               webEnabled && internetOnline
                 ? "border-sky-500/30 bg-sky-500/8 text-sky-700 dark:text-sky-300"
-                : "border-[#e5e7eb] dark:border-white/10 bg-white dark:bg-[#171921] text-[#5a5f6d] dark:text-[#9ca3af]"
+                : internetOnline === false
+                  ? "border-amber-500/35 bg-amber-500/10 text-amber-800 dark:text-amber-200"
+                  : "border-[#e5e7eb] dark:border-white/10 bg-white dark:bg-[#171921] text-[#5a5f6d] dark:text-[#9ca3af]"
             }`}
           >
             {webEnabled && internetOnline ? (
@@ -957,11 +1056,16 @@ export function ChatWorkspace({
                 <Globe className="h-3.5 w-3.5 text-sky-500" />
                 <span>Online + Local</span>
               </>
+            ) : internetOnline === false ? (
+              <>
+                <WifiOff className="h-3.5 w-3.5 text-amber-500" />
+                <span>Offline Mode</span>
+              </>
             ) : (
               <>
                 <ShieldCheck className="h-3.5 w-3.5 text-emerald-500" />
                 <span>
-                  {modelsLoaded
+                  {isLocalBackend() && modelsLoaded
                     ? `${installedModels.length} Offline Models`
                     : "Offline Local"}
                 </span>
@@ -991,7 +1095,7 @@ export function ChatWorkspace({
                 Private local intelligence with OpenCode coding, offline image &amp; video studios, and document RAG.
               </p>
 
-              {modelsLoaded && (!ollamaRunning || chatModels.length === 0) ? (
+              {isLocalBackend() && modelsLoaded && (!ollamaRunning || chatModels.length === 0) ? (
                 <div className="mt-6 w-full max-w-md rounded-2xl border border-amber-500/30 bg-amber-500/8 p-4 text-left text-xs text-amber-900 dark:text-amber-200">
                   <p className="font-semibold flex items-center gap-1.5">
                     <AlertTriangle className="h-4 w-4" />

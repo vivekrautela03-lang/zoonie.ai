@@ -1,5 +1,5 @@
 // ZOONIE Offline Mobile & Desktop PWA Service Worker (Airplane Mode Ready)
-const CACHE_NAME = "zoonie-shell-v2";
+const CACHE_NAME = "zoonie-shell-v3";
 const PRECACHE_URLS = [
   "/",
   "/download",

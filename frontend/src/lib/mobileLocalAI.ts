@@ -290,11 +290,33 @@ function formatCleanProgressText(rawText: string, label: string): string {
   return `Preparing ${label}...`;
 }
 
+export async function resolveOfflineCachedModelId(preferredId?: string | null): Promise<string | null> {
+  if (loadedBackend) return loadedBackend.modelId;
+  const cached = await detectCachedMobileModels();
+  if (cached.length === 0) return null;
+  if (preferredId && cached.includes(preferredId)) return preferredId;
+  const pref = getPreferredMobileModelId();
+  if (pref && cached.includes(pref)) return pref;
+  return cached[0];
+}
+
 export async function loadMobileModel(
   modelId: string,
   onProgress?: (info: { percent: number; text: string; engine: "webgpu" | "wasm" }) => void
 ): Promise<{ modelId: string; engine: "webgpu" | "wasm" }> {
-  const spec = findMobileModelSpec(modelId) || MOBILE_OFFLINE_MODELS[0];
+  const isOfflineNow = typeof navigator !== "undefined" && !navigator.onLine;
+  let requestedId = modelId;
+
+  // When truly offline (Airplane Mode), ALWAYS resolve to an already-cached IndexedDB model — never attempt a network download!
+  if (isOfflineNow) {
+    const cachedId = await resolveOfflineCachedModelId(modelId);
+    if (!cachedId) {
+      throw new Error("OFFLINE_NO_CACHED_MODEL");
+    }
+    requestedId = cachedId;
+  }
+
+  const spec = findMobileModelSpec(requestedId) || MOBILE_OFFLINE_MODELS[0];
 
   if (loadedBackend && loadedBackend.modelId === spec.id) {
     onProgress?.({
@@ -351,6 +373,10 @@ export async function loadMobileModel(
         loadedBackend = next;
         return next;
       } catch (webgpuErr) {
+        // If truly offline and WebGPU load failed, do not attempt an online HuggingFace WASM fetch
+        if (typeof navigator !== "undefined" && !navigator.onLine) {
+          throw new Error("OFFLINE_MODEL_LOAD_FAILED");
+        }
         // Never leave the user stuck on a WebGPU / Cache error — fall straight through to universal WASM CPU!
         console.warn("[ZOONIE] WebGPU engine fallback to CPU WASM:", webgpuErr);
       }
