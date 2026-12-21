@@ -43,7 +43,13 @@ import { VoiceAssistantWorkspace } from "@/components/voice/VoiceAssistantWorksp
 import { AIToolsWorkspace } from "@/components/tools/AIToolsWorkspace";
 import { SystemDashboardWorkspace } from "@/components/dashboard/SystemDashboardWorkspace";
 import { SettingsWorkspace } from "@/components/settings/SettingsWorkspace";
-import { apiFetch } from "@/lib/api";
+import { apiFetch, isLocalBackend } from "@/lib/api";
+import {
+  deleteOfflineConversation,
+  getOfflineMessages,
+  listOfflineConversations,
+  saveOfflineConversation,
+} from "@/lib/offlineStore";
 import { useAuth } from "@/stores/AuthContext";
 import type {
   ActiveSection,
@@ -141,10 +147,32 @@ export function ZoonieAppShell() {
     const params = new URLSearchParams();
     if (searchQuery.trim()) params.set("q", searchQuery.trim());
     if (showArchived) params.set("archived", "true");
-    const res = await apiFetch<{ conversations: ConversationItem[] }>(
-      `/api/conversations?${params.toString()}`
-    );
-    setConversations(res.conversations);
+    try {
+      const res = await apiFetch<{ conversations: ConversationItem[] }>(
+        `/api/conversations?${params.toString()}`
+      );
+      if (!isLocalBackend()) {
+        // Merge with persistent browser storage so Vercel serverless cold starts never erase chat history!
+        const local = listOfflineConversations().filter((c) => {
+          if (showArchived ? !c.is_archived : c.is_archived) return false;
+          if (searchQuery.trim() && !c.title.toLowerCase().includes(searchQuery.trim().toLowerCase())) return false;
+          return true;
+        });
+        const merged = new Map<string, ConversationItem>();
+        for (const c of local) merged.set(c.id, c);
+        for (const c of res.conversations) merged.set(c.id, c);
+        const sorted = Array.from(merged.values()).sort(
+          (a, b) => new Date(b.updated_at).getTime() - new Date(a.updated_at).getTime()
+        );
+        setConversations(sorted);
+        return;
+      }
+      setConversations(res.conversations);
+    } catch {
+      if (!isLocalBackend()) {
+        setConversations(listOfflineConversations());
+      }
+    }
   }, [searchQuery, showArchived]);
 
   const loadModels = useCallback(async () => {
@@ -184,12 +212,24 @@ export function ZoonieAppShell() {
   }, [user, loadConversations, loadModels]);
 
   const selectConversation = async (id: string) => {
-    const res = await apiFetch<{ conversation: ConversationItem; messages: ChatMessage[] }>(
-      `/api/conversations/${id}`
-    );
-    setActiveConversation(res.conversation);
-    setMessages(res.messages);
-    if (res.conversation.model_name) setActiveModel(res.conversation.model_name);
+    try {
+      const res = await apiFetch<{ conversation: ConversationItem; messages: ChatMessage[] }>(
+        `/api/conversations/${id}`
+      );
+      const localMsgs = !isLocalBackend() ? getOfflineMessages(id) : [];
+      const chosenMsgs = res.messages.length >= localMsgs.length ? res.messages : localMsgs;
+      setActiveConversation(res.conversation);
+      setMessages(chosenMsgs);
+      if (res.conversation.model_name) setActiveModel(res.conversation.model_name);
+    } catch {
+      if (!isLocalBackend()) {
+        const localConv = listOfflineConversations().find((c) => c.id === id);
+        if (localConv) {
+          setActiveConversation(localConv);
+          setMessages(getOfflineMessages(id));
+        }
+      }
+    }
     setSection("chat");
     setSidebarOpen(false);
   };
@@ -224,6 +264,9 @@ export function ZoonieAppShell() {
         model_name: activeModel || undefined,
       }),
     });
+    if (!isLocalBackend()) {
+      saveOfflineConversation(res.conversation);
+    }
     setActiveConversation(res.conversation);
     await loadConversations();
     return res.conversation;
@@ -261,7 +304,10 @@ export function ZoonieAppShell() {
   };
 
   const handleDeleteConversation = async (id: string) => {
-    await apiFetch(`/api/conversations/${id}`, { method: "DELETE" });
+    await apiFetch(`/api/conversations/${id}`, { method: "DELETE" }).catch(() => {});
+    if (!isLocalBackend()) {
+      deleteOfflineConversation(id);
+    }
     if (activeConversation?.id === id) {
       setActiveConversation(null);
       setMessages([]);

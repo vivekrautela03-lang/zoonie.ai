@@ -201,28 +201,34 @@ function cleanKeywords(query: string): string {
   return (
     query
       .replace(
-        /^(?:what\s+is|what's|who\s+is|who's|where\s+is|when\s+was|tell\s+me\s+about|explain|define|search\s+for|look\s+up|google)\s+/i,
+        /^(?:what\s+is|what's|whats|who\s+is|who's|where\s+is|when\s+was|tell\s+me\s+about|explain\s+to\s+me|explain|define|describe|search\s+for|look\s+up|google|how\s+does|how\s+do|why\s+does|why\s+is)\s+/i,
+        ""
+      )
+      .replace(
+        /\b(?:in\s+\d+\s+(?:sentences?|words?|lines?|bullets?|points?)|in\s+(?:short|brief|simple\s+terms|detail)|briefly|simply|concisely|for\s+(?:me|kids|beginners)|please|thanks|thank\s+you|step\s+by\s+step)\b/gi,
         ""
       )
       .replace(/[?!.,]+$/g, "")
+      .replace(/\s+/g, " ")
       .trim() || query.trim()
   );
 }
 
 /**
- * Ultra-fast parallel live Internet Search (DuckDuckGo HTML + DuckDuckGo Instant API + Wikipedia)
- * Runs all sources concurrently with a strict 2.8s cap so mobile online answers feel instant!
+ * Ultra-fast parallel live Internet Search (Wikipedia Full-Text Search + Wikipedia REST Summary + DuckDuckGo Instant + DuckDuckGo HTML)
+ * Runs all sources concurrently with a strict 3.2s cap so online answers feel instant!
  */
 export async function searchWebLive(query: string): Promise<WebHit[]> {
   const cleanQ = query.trim();
   if (!cleanQ || cleanQ.length < 2) return [];
   const kw = cleanKeywords(cleanQ);
+  const ua = { "User-Agent": "ZOONIE-Assistant/1.0 (https://zoonieai.vercel.app)" };
 
   const ddgInstant = async (): Promise<WebHit[]> => {
     const out: WebHit[] = [];
     const r = await fetch(
       `https://api.duckduckgo.com/?q=${encodeURIComponent(kw)}&format=json&no_html=1&skip_disambig=1`,
-      { signal: AbortSignal.timeout(2500) }
+      { headers: ua, signal: AbortSignal.timeout(2800) }
     );
     if (!r.ok) return out;
     const d = await r.json();
@@ -230,7 +236,7 @@ export async function searchWebLive(query: string): Promise<WebHit[]> {
       out.push({ title: d.Heading || kw, url: d.AbstractURL || `https://duckduckgo.com/?q=${encodeURIComponent(kw)}`, snippet: String(d.Answer) });
     }
     if (d?.AbstractText) {
-      out.push({ title: d.Heading || kw, url: d.AbstractURL || `https://duckduckgo.com/?q=${encodeURIComponent(kw)}`, snippet: String(d.AbstractText).slice(0, 380) });
+      out.push({ title: d.Heading || kw, url: d.AbstractURL || `https://duckduckgo.com/?q=${encodeURIComponent(kw)}`, snippet: String(d.AbstractText).slice(0, 480) });
     }
     if (Array.isArray(d?.RelatedTopics)) {
       for (const item of d.RelatedTopics.slice(0, 3)) {
@@ -248,9 +254,9 @@ export async function searchWebLive(query: string): Promise<WebHit[]> {
 
   const ddgHtml = async (): Promise<WebHit[]> => {
     const out: WebHit[] = [];
-    const r = await fetch(`https://html.duckduckgo.com/html/?q=${encodeURIComponent(cleanQ)}`, {
+    const r = await fetch(`https://html.duckduckgo.com/html/?q=${encodeURIComponent(kw)}`, {
       headers: { "User-Agent": "Mozilla/5.0 (Linux; Android 14) AppleWebKit/537.36 Chrome/130.0.0.0 Mobile Safari/537.36" },
-      signal: AbortSignal.timeout(2800),
+      signal: AbortSignal.timeout(3000),
     });
     if (!r.ok) return out;
     const html = await r.text();
@@ -288,31 +294,50 @@ export async function searchWebLive(query: string): Promise<WebHit[]> {
 
   const wikiFetch = async (): Promise<WebHit[]> => {
     const out: WebHit[] = [];
+    // Use Wikipedia full-text search (handles natural phrases, not just strict title prefixes!)
     const sr = await fetch(
-      `https://en.wikipedia.org/w/api.php?action=opensearch&search=${encodeURIComponent(kw)}&limit=2&format=json`,
-      { signal: AbortSignal.timeout(2500) }
+      `https://en.wikipedia.org/w/api.php?action=query&list=search&srsearch=${encodeURIComponent(kw)}&srlimit=3&format=json&utf8=1`,
+      { headers: ua, signal: AbortSignal.timeout(2800) }
     );
     if (!sr.ok) return out;
-    const [, titles, , urls] = (await sr.json()) as [string, string[], string[], string[]];
-    if (!titles?.[0]) return out;
-    const sum = await fetch(
-      `https://en.wikipedia.org/api/rest_v1/page/summary/${encodeURIComponent(titles[0])}`,
-      { signal: AbortSignal.timeout(2500) }
-    );
-    if (sum.ok) {
-      const s = await sum.json();
-      if (s?.extract) {
+    const data = (await sr.json()) as { query?: { search?: Array<{ title: string; snippet: string }> } };
+    const hits = data?.query?.search || [];
+    if (hits.length === 0) return out;
+
+    const topTitle = hits[0].title;
+    try {
+      const sum = await fetch(
+        `https://en.wikipedia.org/api/rest_v1/page/summary/${encodeURIComponent(topTitle)}`,
+        { headers: ua, signal: AbortSignal.timeout(2500) }
+      );
+      if (sum.ok) {
+        const s = await sum.json();
+        if (s?.extract) {
+          out.push({
+            title: s.title || topTitle,
+            url: s?.content_urls?.desktop?.page || `https://en.wikipedia.org/wiki/${encodeURIComponent(topTitle.replace(/\s+/g, "_"))}`,
+            snippet: String(s.extract).slice(0, 620),
+          });
+        }
+      }
+    } catch {
+      // fall back to search snippets
+    }
+
+    for (const h of hits.slice(out.length > 0 ? 1 : 0, 3)) {
+      const cleanSnip = stripHtml(h.snippet || "");
+      if (cleanSnip) {
         out.push({
-          title: s.title || titles[0],
-          url: urls?.[0] || `https://en.wikipedia.org/wiki/${encodeURIComponent(titles[0])}`,
-          snippet: String(s.extract).slice(0, 420),
+          title: h.title,
+          url: `https://en.wikipedia.org/wiki/${encodeURIComponent(h.title.replace(/\s+/g, "_"))}`,
+          snippet: cleanSnip,
         });
       }
     }
     return out;
   };
 
-  const settled = await Promise.allSettled([ddgHtml(), ddgInstant(), wikiFetch()]);
+  const settled = await Promise.allSettled([wikiFetch(), ddgInstant(), ddgHtml()]);
   const merged: WebHit[] = [];
   const seen = new Set<string>();
   for (const res of settled) {
@@ -487,15 +512,32 @@ export async function streamLiveCompletion(
     if (r) return r;
   }
 
-  // 2. Free zero-key streaming LLM (Pollinations openai-fast, fast 6.5s timeout!)
-  const freeRes = await streamOpenAICompatible(
-    "https://text.pollinations.ai/openai",
-    "openai-fast",
-    "zoonie-live:fast",
-    undefined,
-    6500
-  );
-  if (freeRes) return freeRes;
+  // 2. Free zero-key Pollinations non-streaming completion (reliable 0.4s-1.5s vs flaky SSE)
+  try {
+    const pollRes = await fetch("https://text.pollinations.ai/openai", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        model: "openai-fast",
+        messages,
+        temperature: temp,
+        max_tokens: maxTokens,
+        stream: false,
+      }),
+      signal: AbortSignal.timeout(6500),
+    });
+    if (pollRes.ok) {
+      const d = (await pollRes.json()) as { choices?: Array<{ message?: { content?: string } }> };
+      const text = String(d?.choices?.[0]?.message?.content || "").trim();
+      if (text && !/free limit reached|rate_limited/i.test(text)) {
+        const chunks = text.match(/[\s\S]{1,28}/g) || [text];
+        for (const c of chunks) options.onToken(c);
+        return { text, model: "zoonie-live:fast" };
+      }
+    }
+  } catch {
+    // fall through to live web answer
+  }
 
   // 3. Instant Internet Answer fallback (using already-fetched or freshly fetched live web hits — NEVER dead!)
   const lastUser = [...messages].reverse().find((m) => m.role === "user")?.content || "";

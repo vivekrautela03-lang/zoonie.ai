@@ -41,6 +41,7 @@ import {
   autoWarmCachedMobileModel,
   generateOfflineSvgDataUrl,
   getPreferredMobileModelId,
+  getSavedCachedModelIds,
   isDeviceModelId,
   streamMobileChat,
 } from "@/lib/mobileLocalAI";
@@ -571,7 +572,14 @@ export function ChatWorkspace({
     let webSources: WebSource[] = [];
     try {
       // 1. Live internet search + instant check (greetings/math/live weather) via /api/search
-      if (action === "send") {
+      // Skip web search on pure coding/writing prompts so they start answering immediately!
+      const isShortInstantCandidate =
+        content.length <= 42 &&
+        (/^(hi|hello|hey|yo|good |namaste|hii+|heyy+)/i.test(content) ||
+          /\d+\s*[+\-*/x×]\s*\d+/.test(content) ||
+          /\bweather\b/i.test(content));
+
+      if (action === "send" && (plan.needsWebSearch || isShortInstantCandidate)) {
         try {
           const sr = await apiFetch<{
             instant: { text: string; model: string; webSources?: WebSource[] } | null;
@@ -608,7 +616,7 @@ export function ChatWorkspace({
         }
       }
 
-      // 2. Direct browser -> Online Free LLM streaming (user's own IP, grounded with live internet sources!)
+      // 2. Direct browser -> Online Free LLM (user's own IP, grounded with live internet sources!)
       setStatusText(webSources.length > 0 ? `${plan.label} · Synthesizing ${webSources.length} web sources...` : `${plan.label} · Answering...`);
       let sys = plan.systemPrompt;
       if (webSources.length > 0) {
@@ -658,8 +666,12 @@ export function ChatWorkspace({
         return;
       }
 
-      // 3. If free cloud LLM hit cooldown: if we already have rich web sources, present them cleanly; otherwise seamlessly run fast On-Device AI right on the phone/browser!
-      if (webSources.length > 0 && plan.kind !== "code" && plan.kind !== "writer") {
+      // 3. If free online cloud is on cooldown:
+      //    - If user ALREADY has an on-device model cached in IndexedDB, answer immediately on-device!
+      //    - Else if we have live web sources for a factual/web question, deliver a clean instant web answer!
+      //    - Else seamlessly load the lightweight ~198 MB on-device AI (WebGPU IndexedDB -> WASM fallback)!
+      const hasCachedDeviceModel = getSavedCachedModelIds().length > 0;
+      if (!hasCachedDeviceModel && webSources.length > 0 && plan.kind !== "code" && plan.kind !== "writer") {
         const lead = webSources[0];
         const extras = webSources.slice(1, 4);
         let ans = `### ${lead.title}\n${lead.snippet}\n`;
@@ -673,7 +685,7 @@ export function ChatWorkspace({
           content: ans,
           model_name: `${plan.label} · Live Web`,
           tokens_generated: Math.ceil(ans.length / 4),
-          latency_ms: 600,
+          latency_ms: 450,
           metadata: { web_sources: webSources },
           created_at: new Date().toISOString(),
           updated_at: new Date().toISOString(),
@@ -682,10 +694,11 @@ export function ChatWorkspace({
         onMessagesChange((prev) => [...prev, aMsg]);
         setStreaming(false);
         setStatusText("");
+        void onRefreshConversations();
         return;
       }
 
-      // Seamless automatic handoff to fast On-Device Offline AI (~95 MB SmolLM2-135M or cached model) — NEVER returns a dead error!
+      // Seamless automatic handoff to fast On-Device Offline AI (~198 MB SmolLM2-360M / Qwen2.5-Coder-0.5B)
       setStreaming(false);
       await runOnDeviceMobileChat(conv, content, modeToUse, action, {
         skipUserMessage: true,

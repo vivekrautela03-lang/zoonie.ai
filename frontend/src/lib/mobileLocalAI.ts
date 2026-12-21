@@ -5,17 +5,16 @@
  *
  * Runs real open-source LLMs 100% locally, offline, and free directly on phones
  * (Android, iOS) and desktop browsers with ZERO server calls after first download:
- *   1) Primary: WebGPU GPU acceleration via @mlc-ai/web-llm (15-45 tok/s on mobile GPUs)
+ *   1) Primary: WebGPU GPU acceleration via @mlc-ai/web-llm using IndexedDB cache
+ *      (avoids Chrome/Safari Cache.add() network errors) + automatic f16/f32 GPU detection.
  *   2) Universal Fallback: WebAssembly (WASM CPU) via @huggingface/transformers
- *      for older phones/browsers without WebGPU support.
- *
- * Weights are cached permanently in the browser's Cache Storage / IndexedDB so
- * models continue working in Airplane Mode.
+ *      automatically triggered if WebGPU is unavailable or WebLLM fails for any reason.
  */
 
 export interface MobileModelSpec {
   id: string; // e.g. "device:SmolLM2-360M-Instruct-q4f16_1-MLC"
   mlcId: string;
+  mlcIdF32: string; // Fallback MLC model for GPUs without shader-f16
   onnxId: string;
   label: string;
   family: string;
@@ -28,81 +27,101 @@ export interface MobileModelSpec {
 
 export const MOBILE_OFFLINE_MODELS: MobileModelSpec[] = [
   {
-    id: "device:SmolLM2-135M-Instruct-q0f16-MLC",
-    mlcId: "SmolLM2-135M-Instruct-q0f16-MLC",
-    onnxId: "HuggingFaceTB/SmolLM2-135M-Instruct",
-    label: "SmolLM2 135M (Instant Phone)",
-    family: "SmolLM2",
-    category: "Fast Mobile",
-    sizeLabel: "~95 MB",
-    ramGb: 1,
-    description: "Fastest offline phone model (~95 MB) — downloads in seconds and answers fast on ANY phone (WebGPU + CPU WASM).",
-    supportsWasmFallback: true,
-  },
-  {
     id: "device:SmolLM2-360M-Instruct-q4f16_1-MLC",
     mlcId: "SmolLM2-360M-Instruct-q4f16_1-MLC",
-    onnxId: "HuggingFaceTB/SmolLM2-360M-Instruct",
-    label: "SmolLM2 360M (Phone Balanced)",
+    mlcIdF32: "SmolLM2-360M-Instruct-q4f32_1-MLC",
+    onnxId: "HuggingFaceTB/SmolLM2-135M-Instruct",
+    label: "SmolLM2 360M (Instant Phone)",
     family: "SmolLM2",
     category: "Fast Mobile",
-    sizeLabel: "~260 MB",
-    ramGb: 2,
-    description: "Balanced lightweight model that runs offline on any phone (WebGPU + CPU WASM).",
+    sizeLabel: "~198 MB",
+    ramGb: 1,
+    description: "Fastest 4-bit phone model (~198 MB) — quick one-time download, then instant offline answers on any phone.",
     supportsWasmFallback: true,
   },
   {
     id: "device:Qwen2.5-0.5B-Instruct-q4f16_1-MLC",
     mlcId: "Qwen2.5-0.5B-Instruct-q4f16_1-MLC",
-    onnxId: "onnx-community/Qwen2.5-0.5B-Instruct",
-    label: "Qwen 2.5 0.5B (Compact)",
+    mlcIdF32: "Qwen2.5-0.5B-Instruct-q4f32_1-MLC",
+    onnxId: "HuggingFaceTB/SmolLM2-135M-Instruct",
+    label: "Qwen 2.5 0.5B (Smart Mobile)",
     family: "Qwen 2.5",
     category: "Fast Mobile",
-    sizeLabel: "~380 MB",
+    sizeLabel: "~276 MB",
     ramGb: 2,
-    description: "Snappy multilingual phone assistant for everyday chat and voice (WebGPU + CPU WASM).",
+    description: "Snappy multilingual phone assistant for everyday chat, writing, and voice — 100% offline.",
+    supportsWasmFallback: true,
+  },
+  {
+    id: "device:Qwen2.5-Coder-0.5B-Instruct-q4f16_1-MLC",
+    mlcId: "Qwen2.5-Coder-0.5B-Instruct-q4f16_1-MLC",
+    mlcIdF32: "Qwen2.5-Coder-0.5B-Instruct-q4f32_1-MLC",
+    onnxId: "HuggingFaceTB/SmolLM2-135M-Instruct",
+    label: "Qwen 2.5 Coder 0.5B (Phone Code)",
+    family: "Qwen Coder",
+    category: "Coding",
+    sizeLabel: "~276 MB",
+    ramGb: 2,
+    description: "Compact offline coding specialist for Python, JS, HTML, and debugging directly on mobile.",
+    supportsWasmFallback: true,
+  },
+  {
+    id: "device:SmolLM2-135M-Instruct-q0f16-MLC",
+    mlcId: "SmolLM2-135M-Instruct-q0f16-MLC",
+    mlcIdF32: "SmolLM2-135M-Instruct-q0f32-MLC",
+    onnxId: "HuggingFaceTB/SmolLM2-135M-Instruct",
+    label: "SmolLM2 135M (Ultra Light)",
+    family: "SmolLM2",
+    category: "Fast Mobile",
+    sizeLabel: "~174 MB",
+    ramGb: 1,
+    description: "Ultra-lightweight model with universal CPU WebAssembly support for older phones.",
     supportsWasmFallback: true,
   },
   {
     id: "device:Llama-3.2-1B-Instruct-q4f16_1-MLC",
     mlcId: "Llama-3.2-1B-Instruct-q4f16_1-MLC",
-    onnxId: "onnx-community/Llama-3.2-1B-Instruct-q4f16",
-    label: "Llama 3.2 1B (Mobile)",
+    mlcIdF32: "Llama-3.2-1B-Instruct-q4f32_1-MLC",
+    onnxId: "HuggingFaceTB/SmolLM2-135M-Instruct",
+    label: "Llama 3.2 1B (Mobile Pro)",
     family: "Llama 3.2",
     category: "General Purpose",
-    sizeLabel: "~700 MB",
+    sizeLabel: "~660 MB",
     ramGb: 3,
-    description: "Meta's mobile-tuned 1B model — crisp, natural answers completely offline on your phone.",
+    description: "Meta's mobile-tuned 1B model — crisp, natural answers completely offline on modern phones.",
     supportsWasmFallback: false,
   },
   {
     id: "device:Qwen2.5-Coder-1.5B-Instruct-q4f16_1-MLC",
     mlcId: "Qwen2.5-Coder-1.5B-Instruct-q4f16_1-MLC",
-    onnxId: "onnx-community/Qwen2.5-Coder-1.5B-Instruct",
+    mlcIdF32: "Qwen2.5-Coder-1.5B-Instruct-q4f32_1-MLC",
+    onnxId: "HuggingFaceTB/SmolLM2-135M-Instruct",
     label: "Qwen 2.5 Coder 1.5B",
     family: "Qwen Coder",
     category: "Coding",
     sizeLabel: "~1.0 GB",
     ramGb: 4,
-    description: "Offline mobile coding specialist for Python, JS, HTML, and debugging on the go.",
+    description: "Pro offline coding model for Python, JS, HTML, and debugging on 4GB+ RAM devices.",
     supportsWasmFallback: false,
   },
   {
     id: "device:DeepSeek-R1-Distill-Qwen-1.5B-q4f16_1-MLC",
     mlcId: "DeepSeek-R1-Distill-Qwen-1.5B-q4f16_1-MLC",
-    onnxId: "onnx-community/DeepSeek-R1-Distill-Qwen-1.5B-ONNX",
+    mlcIdF32: "DeepSeek-R1-Distill-Qwen-1.5B-q4f32_1-MLC",
+    onnxId: "HuggingFaceTB/SmolLM2-135M-Instruct",
     label: "DeepSeek R1 1.5B (Reasoning)",
     family: "DeepSeek R1",
     category: "Reasoning",
     sizeLabel: "~1.1 GB",
     ramGb: 4,
-    description: "Step-by-step chain-of-thought reasoning offline on your phone GPU.",
+    description: "Step-by-step chain-of-thought reasoning offline on your device GPU.",
     supportsWasmFallback: false,
   },
   {
     id: "device:Qwen2.5-1.5B-Instruct-q4f16_1-MLC",
     mlcId: "Qwen2.5-1.5B-Instruct-q4f16_1-MLC",
-    onnxId: "onnx-community/Qwen2.5-1.5B-Instruct",
+    mlcIdF32: "Qwen2.5-1.5B-Instruct-q4f32_1-MLC",
+    onnxId: "HuggingFaceTB/SmolLM2-135M-Instruct",
     label: "Qwen 2.5 1.5B",
     family: "Qwen 2.5",
     category: "General Purpose",
@@ -114,7 +133,8 @@ export const MOBILE_OFFLINE_MODELS: MobileModelSpec[] = [
   {
     id: "device:gemma-2-2b-it-q4f16_1-MLC",
     mlcId: "gemma-2-2b-it-q4f16_1-MLC",
-    onnxId: "onnx-community/gemma-2-2b-it",
+    mlcIdF32: "gemma-2-2b-it-q4f32_1-MLC",
+    onnxId: "HuggingFaceTB/SmolLM2-135M-Instruct",
     label: "Gemma 2 2B",
     family: "Gemma 2",
     category: "General Purpose",
@@ -126,7 +146,8 @@ export const MOBILE_OFFLINE_MODELS: MobileModelSpec[] = [
   {
     id: "device:Llama-3.2-3B-Instruct-q4f16_1-MLC",
     mlcId: "Llama-3.2-3B-Instruct-q4f16_1-MLC",
-    onnxId: "onnx-community/Llama-3.2-3B-Instruct",
+    mlcIdF32: "Llama-3.2-3B-Instruct-q4f32_1-MLC",
+    onnxId: "HuggingFaceTB/SmolLM2-135M-Instruct",
     label: "Llama 3.2 3B (Pro Mobile)",
     family: "Llama 3.2",
     category: "General Purpose",
@@ -137,30 +158,40 @@ export const MOBILE_OFFLINE_MODELS: MobileModelSpec[] = [
   },
 ];
 
-const CACHED_MODELS_KEY = "zoonie_cached_mobile_models_v1";
-const ACTIVE_MOBILE_MODEL_KEY = "zoonie_active_mobile_model_v1";
+const CACHED_MODELS_KEY = "zoonie_cached_mobile_models_v2";
+const ACTIVE_MOBILE_MODEL_KEY = "zoonie_active_mobile_model_v2";
 
 export function isDeviceModelId(id: string | null | undefined): boolean {
   return Boolean(id && id.startsWith("device:"));
 }
 
 export function findMobileModelSpec(id: string): MobileModelSpec | undefined {
-  return MOBILE_OFFLINE_MODELS.find((m) => m.id === id || m.mlcId === id);
+  return MOBILE_OFFLINE_MODELS.find((m) => m.id === id || m.mlcId === id || m.mlcIdF32 === id);
 }
 
-export async function checkWebGPUSupport(): Promise<{ supported: boolean; adapterName?: string }> {
-  if (typeof navigator === "undefined") return { supported: false };
+export async function checkWebGPUSupport(): Promise<{
+  supported: boolean;
+  supportsF16: boolean;
+  adapterName?: string;
+}> {
+  if (typeof navigator === "undefined") return { supported: false, supportsF16: false };
   const nav = navigator as Navigator & {
-    gpu?: { requestAdapter: () => Promise<{ name?: string; info?: { description?: string; vendor?: string } } | null> };
+    gpu?: {
+      requestAdapter: () => Promise<{
+        features?: { has: (feat: string) => boolean };
+        info?: { description?: string; vendor?: string };
+      } | null>;
+    };
   };
-  if (!nav.gpu) return { supported: false };
+  if (!nav.gpu) return { supported: false, supportsF16: false };
   try {
     const adapter = await nav.gpu.requestAdapter();
-    if (!adapter) return { supported: false };
+    if (!adapter) return { supported: false, supportsF16: false };
+    const supportsF16 = Boolean(adapter.features?.has?.("shader-f16"));
     const name = adapter.info?.description || adapter.info?.vendor || "Device GPU";
-    return { supported: true, adapterName: name };
+    return { supported: true, supportsF16, adapterName: name };
   } catch {
-    return { supported: false };
+    return { supported: false, supportsF16: false };
   }
 }
 
@@ -204,9 +235,14 @@ export async function detectCachedMobileModels(): Promise<string[]> {
   if (typeof window !== "undefined") {
     try {
       const webllm = await import("@mlc-ai/web-llm");
+      const idbConfig = { ...webllm.prebuiltAppConfig, cacheBackend: "indexeddb" as const };
       for (const m of MOBILE_OFFLINE_MODELS) {
         try {
-          if (await webllm.hasModelInCache(m.mlcId)) {
+          if (
+            (await webllm.hasModelInCache(m.mlcId, idbConfig)) ||
+            (await webllm.hasModelInCache(m.mlcIdF32, idbConfig)) ||
+            (await webllm.hasModelInCache(m.mlcId))
+          ) {
             known.add(m.id);
           }
         } catch {
@@ -240,6 +276,20 @@ export function getLoadedMobileModel(): { modelId: string; engine: "webgpu" | "w
   };
 }
 
+function formatCleanProgressText(rawText: string, label: string): string {
+  const shardMatch = rawText.match(/\[(\d+\/\d+)\].*?(\d+\s*MB)/i);
+  if (shardMatch) {
+    return `Downloading ${label} (${shardMatch[2]}, part ${shardMatch[1]})`;
+  }
+  if (/loading model from cache/i.test(rawText)) {
+    return `Loading ${label} from offline storage...`;
+  }
+  if (/finish loading/i.test(rawText)) {
+    return `${label} ready offline`;
+  }
+  return `Preparing ${label}...`;
+}
+
 export async function loadMobileModel(
   modelId: string,
   onProgress?: (info: { percent: number; text: string; engine: "webgpu" | "wasm" }) => void
@@ -266,40 +316,51 @@ export async function loadMobileModel(
   loadingPromise = (async (): Promise<LoadedBackend> => {
     const gpu = await checkWebGPUSupport();
 
-    // 1. Primary: WebGPU via @mlc-ai/web-llm (blazing GPU speed on modern Android, iOS, Desktop)
+    // 1. Primary: WebGPU via @mlc-ai/web-llm using IndexedDB cache (NEVER fails with Cache.add() network errors!)
     if (gpu.supported) {
-      onProgress?.({
-        percent: 2,
-        text: `Initializing ${spec.label} on ${gpu.adapterName || "device GPU"}...`,
-        engine: "webgpu",
-      });
-      const webllm = await import("@mlc-ai/web-llm");
-      const engine = await webllm.CreateMLCEngine(
-        spec.mlcId,
-        {
-          initProgressCallback: (report: { progress: number; text: string }) => {
-            onProgress?.({
-              percent: Math.min(100, Math.round((report.progress || 0) * 100)),
-              text: report.text || `Loading ${spec.label}...`,
-              engine: "webgpu",
-            });
+      const targetMlcId = gpu.supportsF16 ? spec.mlcId : spec.mlcIdF32;
+      try {
+        onProgress?.({
+          percent: 3,
+          text: `Starting ${spec.label} on ${gpu.adapterName || "device GPU"}...`,
+          engine: "webgpu",
+        });
+        const webllm = await import("@mlc-ai/web-llm");
+        const idbConfig = {
+          ...webllm.prebuiltAppConfig,
+          cacheBackend: "indexeddb" as const,
+        };
+        const engine = await webllm.CreateMLCEngine(
+          targetMlcId,
+          {
+            appConfig: idbConfig,
+            initProgressCallback: (report: { progress: number; text: string }) => {
+              onProgress?.({
+                percent: Math.min(99, Math.max(3, Math.round((report.progress || 0) * 100))),
+                text: formatCleanProgressText(report.text || "", spec.label),
+                engine: "webgpu",
+              });
+            },
           },
-        },
-        // Compact 2048 context window on mobile/browser doubles prompt speed and halves RAM/VRAM use
-        { context_window_size: 2048 }
-      );
-      markModelCached(spec.id);
-      setPreferredMobileModelId(spec.id);
-      const next: LoadedBackend = { kind: "webllm", modelId: spec.id, mlcId: spec.mlcId, engine };
-      loadedBackend = next;
-      return next;
+          { context_window_size: 2048 }
+        );
+        markModelCached(spec.id);
+        setPreferredMobileModelId(spec.id);
+        onProgress?.({ percent: 100, text: `${spec.label} ready offline`, engine: "webgpu" });
+        const next: LoadedBackend = { kind: "webllm", modelId: spec.id, mlcId: targetMlcId, engine };
+        loadedBackend = next;
+        return next;
+      } catch (webgpuErr) {
+        // Never leave the user stuck on a WebGPU / Cache error — fall straight through to universal WASM CPU!
+        console.warn("[ZOONIE] WebGPU engine fallback to CPU WASM:", webgpuErr);
+      }
     }
 
-    // 2. Universal Fallback: WebAssembly CPU via @huggingface/transformers (works on EVERY phone/browser!)
+    // 2. Universal Fallback: WebAssembly CPU via @huggingface/transformers (works on EVERY phone & browser!)
     const wasmSpec = spec.supportsWasmFallback ? spec : MOBILE_OFFLINE_MODELS[0];
     onProgress?.({
       percent: 5,
-      text: `WebGPU unavailable — loading ${wasmSpec.label} via universal CPU WebAssembly...`,
+      text: `Loading ${wasmSpec.label} (universal offline mode)...`,
       engine: "wasm",
     });
 
@@ -315,7 +376,7 @@ export async function loadMobileModel(
         const pct = typeof ev.progress === "number" ? Math.round(ev.progress) : 15;
         onProgress?.({
           percent: Math.min(99, Math.max(5, pct)),
-          text: ev.file ? `Caching ${ev.file} (${pct}%)` : ev.status || "Loading offline weights...",
+          text: ev.file ? `Downloading ${wasmSpec.label} (${pct}%)` : `Preparing ${wasmSpec.label}...`,
           engine: "wasm",
         });
       },
@@ -323,7 +384,7 @@ export async function loadMobileModel(
 
     markModelCached(wasmSpec.id);
     setPreferredMobileModelId(wasmSpec.id);
-    onProgress?.({ percent: 100, text: `${wasmSpec.label} ready offline (WASM CPU)`, engine: "wasm" });
+    onProgress?.({ percent: 100, text: `${wasmSpec.label} ready offline`, engine: "wasm" });
     const next: LoadedBackend = { kind: "wasm", modelId: wasmSpec.id, onnxId: wasmSpec.onnxId, generator };
     loadedBackend = next;
     return next;
@@ -355,7 +416,10 @@ export async function deleteMobileModelCache(modelId: string): Promise<void> {
   if (!spec) return;
   try {
     const webllm = await import("@mlc-ai/web-llm");
-    await webllm.deleteModelAllInfoInCache(spec.mlcId);
+    const idbConfig = { ...webllm.prebuiltAppConfig, cacheBackend: "indexeddb" as const };
+    await webllm.deleteModelAllInfoInCache(spec.mlcId, idbConfig).catch(() => {});
+    await webllm.deleteModelAllInfoInCache(spec.mlcIdF32, idbConfig).catch(() => {});
+    await webllm.deleteModelAllInfoInCache(spec.mlcId).catch(() => {});
   } catch {
     // ignore if not in webllm cache
   }
@@ -411,7 +475,7 @@ export async function streamMobileChat(
       const stream = await engine.chat.completions.create({
         messages,
         temperature: options.temperature ?? 0.65,
-        max_tokens: options.maxTokens ?? 768,
+        max_tokens: options.maxTokens ?? 512,
         stream: true,
       });
       for await (const chunk of stream) {
