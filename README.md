@@ -1,6 +1,6 @@
 # ZOONIE — Your Personal Offline AI Assistant
 
-**ZOONIE** is a complete, offline-first personal AI assistant ecosystem inspired by ChatGPT's interaction design, powered locally by **Next.js**, **FastAPI**, **SQLite**, **ChromaDB**, **Argon2id**, **Ollama**, and **Electron**.
+**ZOONIE** is a complete, offline-first personal AI assistant ecosystem , powered locally by **Next.js**, **FastAPI**, **SQLite**, **ChromaDB**, **Argon2id**, **Ollama**, and **Electron**.
 
 ## Architecture Overview
 
