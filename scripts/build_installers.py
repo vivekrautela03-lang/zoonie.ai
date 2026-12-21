@@ -586,20 +586,33 @@ echo "Installed ZOONIE launcher at $BIN_DIR/zoonie and app menu entry."
 
 
 def main() -> None:
+    import shutil
+
     ico = generate_icons()
     packages = [
         build_windows_package(ico),
         build_macos_package(),
         build_linux_package(),
     ]
+    for pkg in packages:
+        pkg["static_url"] = f"/downloads/{pkg['filename']}"
     manifest = {
         "version": VERSION,
         "built_at": datetime.now(timezone.utc).isoformat(),
         "core_models": CORE_MODELS,
         "packages": packages,
     }
-    (DOWNLOADS_DIR / "manifest.json").write_text(json.dumps(manifest, indent=2), encoding="utf-8")
-    print(json.dumps(manifest, indent=2))
+    manifest_text = json.dumps(manifest, indent=2)
+    (DOWNLOADS_DIR / "manifest.json").write_text(manifest_text, encoding="utf-8")
+
+    # Mirror packages into frontend/public/downloads so live Vercel CDN serves real downloads directly!
+    public_dl_dir = PUBLIC_DIR / "downloads"
+    public_dl_dir.mkdir(parents=True, exist_ok=True)
+    (public_dl_dir / "manifest.json").write_text(manifest_text, encoding="utf-8")
+    for pkg in packages:
+        shutil.copy2(DOWNLOADS_DIR / pkg["filename"], public_dl_dir / pkg["filename"])
+
+    print(manifest_text)
 
 
 if __name__ == "__main__":

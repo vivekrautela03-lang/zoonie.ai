@@ -35,7 +35,8 @@ interface DownloadPackage {
   version: string;
   format: string;
   auto_installs?: string;
-  download_url: string;
+  download_url?: string;
+  static_url?: string;
 }
 
 interface CoreModelStatus {
@@ -200,15 +201,39 @@ export default function DownloadWebsitePage() {
   const [syncingModels, setSyncingModels] = useState(false);
   const [syncStatus, setSyncStatus] = useState<string>("");
 
+  const isLocalHost =
+    typeof window !== "undefined" &&
+    (window.location.hostname === "localhost" || window.location.hostname === "127.0.0.1");
+
   const fetchCatalog = useCallback(() => {
-    fetch(`${API_BASE}/api/downloads/catalog`)
-      .then((r) => (r.ok ? r.json() : null))
-      .then((data: CatalogResponse | null) => {
-        if (data && Array.isArray(data.packages) && data.packages.length > 0) {
-          setCatalog(data);
-        }
-      })
-      .catch(() => {});
+    const loadStatic = () =>
+      fetch("/downloads/manifest.json")
+        .then((r) => (r.ok ? r.json() : null))
+        .then((data: CatalogResponse | null) => {
+          if (data && Array.isArray(data.packages) && data.packages.length > 0) {
+            setCatalog((prev) => ({
+              ...prev,
+              ...data,
+              local_setup: prev.local_setup,
+            }));
+          }
+        })
+        .catch(() => {});
+
+    if (typeof window !== "undefined" && (window.location.hostname === "localhost" || window.location.hostname === "127.0.0.1")) {
+      fetch(`${API_BASE}/api/downloads/catalog`)
+        .then((r) => (r.ok ? r.json() : null))
+        .then((data: CatalogResponse | null) => {
+          if (data && Array.isArray(data.packages) && data.packages.length > 0) {
+            setCatalog(data);
+          } else {
+            void loadStatic();
+          }
+        })
+        .catch(() => void loadStatic());
+    } else {
+      void loadStatic();
+    }
   }, []);
 
   useEffect(() => {
@@ -263,7 +288,7 @@ export default function DownloadWebsitePage() {
   };
 
   const handleDownloadFile = (pkg: DownloadPackage) => {
-    const url = `${API_BASE}${pkg.download_url}`;
+    const url = isLocalHost && pkg.download_url ? `${API_BASE}${pkg.download_url}` : pkg.static_url || `/downloads/${pkg.filename}`;
     const a = document.createElement("a");
     a.href = url;
     a.download = pkg.filename;

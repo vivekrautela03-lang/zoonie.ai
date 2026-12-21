@@ -1,6 +1,6 @@
 {
   "version": "1.0.0",
-  "built_at": "2026-12-21T09:28:55.755804+00:00",
+  "built_at": "2026-12-21T09:48:01.971131+00:00",
   "core_models": [
     {
       "name": "llama3.2:3b",
@@ -41,10 +41,11 @@
       "filename": "ZOONIE-1.0.0-Windows-Setup.zip",
       "size_bytes": 24008,
       "size_label": "23 KB",
-      "sha256": "bb66ca5cbf52523a575395ddf0eb81b12d6c6415d68f68082de74b2871461215",
+      "sha256": "02055d840e82e57f395341136187084b339b9ea79fdc9b762e27204d521b71a1",
       "version": "1.0.0",
       "format": "All-in-One Installer",
-      "auto_installs": "App + Ollama + all 6 local models"
+      "auto_installs": "App + Ollama + all 6 local models",
+      "static_url": "/downloads/ZOONIE-1.0.0-Windows-Setup.zip"
     },
     {
       "id": "macos",
@@ -53,10 +54,11 @@
       "filename": "ZOONIE-1.0.0-macOS.zip",
       "size_bytes": 23843,
       "size_label": "23 KB",
-      "sha256": "e19b8b782c67650e23f6c27d6e1318831ebc806c371af0069168e59f64f0654f",
+      "sha256": "e10e37e5e2e899f482bde55a994af06919be956980ce3aa99ab801a9f3c0c0d1",
       "version": "1.0.0",
       "format": "macOS App Bundle",
-      "auto_installs": "App + Ollama + all 6 local models"
+      "auto_installs": "App + Ollama + all 6 local models",
+      "static_url": "/downloads/ZOONIE-1.0.0-macOS.zip"
     },
     {
       "id": "linux",
@@ -65,10 +67,11 @@
       "filename": "ZOONIE-1.0.0-Linux.tar.gz",
       "size_bytes": 21894,
       "size_label": "21 KB",
-      "sha256": "14400cedcdfb8b3f1d2658d69b97949d40995f81d8cddfb7adc957f0517383de",
+      "sha256": "ad9cfdcddf3bccfbc85e821c83e5beb8ecdd4f331c8f4749f821718a21984dd2",
       "version": "1.0.0",
       "format": "tar.gz Package",
-      "auto_installs": "App + Ollama + all 6 local models"
+      "auto_installs": "App + Ollama + all 6 local models",
+      "static_url": "/downloads/ZOONIE-1.0.0-Linux.tar.gz"
     }
   ]
 }

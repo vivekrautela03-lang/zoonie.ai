@@ -5,6 +5,7 @@ import { useRouter } from "next/navigation";
 import { AlertTriangle, CheckCircle2, Loader2, RefreshCw, ShieldCheck } from "lucide-react";
 import { ZoonieLogo } from "@/components/ZoonieLogo";
 import { ThemeToggle } from "@/components/ThemeToggle";
+import DownloadWebsitePage from "@/app/download/page";
 import { apiFetch } from "@/lib/api";
 import type { InitStatusResponse } from "@/lib/types";
 import { useAuth } from "@/stores/AuthContext";
@@ -17,7 +18,7 @@ const INITIAL_CHECKS = [
   { id: "storage", label: "Local storage availability" },
 ];
 
-export default function SplashScreenPage() {
+function LocalSplashScreen() {
   const router = useRouter();
   const { refreshUser } = useAuth();
 
@@ -34,7 +35,6 @@ export default function SplashScreenPage() {
       const activeUser = await refreshUser();
       setChecking(false);
 
-      // Do not artificially delay startup: route immediately once core services are ready
       if (status.ready) {
         if (activeUser) {
           router.replace("/chat");
@@ -59,7 +59,6 @@ export default function SplashScreenPage() {
 
   return (
     <div className="min-h-screen flex flex-col justify-between bg-[#fafafb] dark:bg-[#141519] text-[#111217] dark:text-[#f3f4f6] px-6 py-6 transition-colors">
-      {/* Top Bar */}
       <header className="mx-auto flex w-full max-w-4xl items-center justify-between">
         <div className="inline-flex items-center gap-2 rounded-full border border-[#e5e7eb] dark:border-white/10 bg-white dark:bg-[#1b1d23] px-3 py-1 text-xs font-medium text-[#5a5f6d] dark:text-[#a1a7b5]">
           <ShieldCheck className="h-3.5 w-3.5 text-[#5b5ce6]" />
@@ -68,7 +67,6 @@ export default function SplashScreenPage() {
         <ThemeToggle />
       </header>
 
-      {/* Center Brand & Real Initialization Checks */}
       <main className="mx-auto flex w-full max-w-md flex-col items-center text-center animate-zoonie-enter">
         <ZoonieLogo variant="full" className="h-24 sm:h-28 w-auto" />
 
@@ -76,7 +74,6 @@ export default function SplashScreenPage() {
           YOUR OFFLINE AI ASSISTANT
         </p>
 
-        {/* Subtle loading bar */}
         <div className="mt-7 h-1 w-48 overflow-hidden rounded-full bg-[#e5e7eb] dark:bg-white/10">
           <div
             className={`h-full rounded-full bg-[#5b5ce6] transition-all duration-500 ${
@@ -85,7 +82,6 @@ export default function SplashScreenPage() {
           />
         </div>
 
-        {/* Live System Initialization Checklist */}
         <div className="mt-8 w-full rounded-2xl border border-[#e5e7eb] dark:border-white/10 bg-white dark:bg-[#1b1d23] p-5 text-left shadow-sm">
           <div className="mb-3 flex items-center justify-between">
             <span className="text-xs font-semibold uppercase tracking-wider text-[#5a5f6d] dark:text-[#a1a7b5]">
@@ -143,10 +139,10 @@ export default function SplashScreenPage() {
                 </button>
                 <button
                   type="button"
-                  onClick={() => router.push("/welcome")}
+                  onClick={() => router.push("/download")}
                   className="rounded-lg border border-[#e5e7eb] dark:border-white/15 px-3 py-1.5 text-xs font-medium hover:bg-[#f3f4f6] dark:hover:bg-white/5 cursor-pointer"
                 >
-                  Continue to Welcome
+                  Download Page
                 </button>
               </div>
             </div>
@@ -154,10 +150,29 @@ export default function SplashScreenPage() {
         </div>
       </main>
 
-      {/* Footer */}
       <footer className="text-center text-xs text-[#8b91a0]">
         100% Local Storage • Zero Cloud Authentication • Bound to 127.0.0.1
       </footer>
     </div>
   );
+}
+
+export default function HomeEntryPage() {
+  const [mode, setMode] = useState<"website" | "local">("website");
+
+  useEffect(() => {
+    if (
+      typeof window !== "undefined" &&
+      (window.location.hostname === "localhost" || window.location.hostname === "127.0.0.1")
+    ) {
+      setMode("local");
+    }
+  }, []);
+
+  if (mode === "local") {
+    return <LocalSplashScreen />;
+  }
+
+  // On live hosted deployments (e.g. zoonieai.vercel.app), show the public Download Website directly on /
+  return <DownloadWebsitePage />;
 }
