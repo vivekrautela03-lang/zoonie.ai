@@ -1,6 +1,6 @@
 "use client";
 
-import { getPreferredMobileModelId, getSavedCachedModelIds } from "@/lib/mobileLocalAI";
+import { UNIFIED_OFFLINE_MODEL } from "@/lib/mobileLocalAI";
 
 export type AutoAgentKind = "chat" | "code" | "reasoner" | "web" | "writer" | "image" | "video";
 
@@ -30,9 +30,7 @@ const WEB_RE =
 const WRITE_RE =
   /\b(write an? (?:email|letter|essay|story|poem|speech|blog|caption|post|cover letter|resume)|rewrite|paraphrase|summarize|summarise|translate|polish|make this sound)\b/i;
 
-const FAST_DEFAULT_MOBILE_ID = "device:SmolLM2-360M-Instruct-q4f16_1-MLC";
-const FAST_CODER_MOBILE_ID = "device:Qwen2.5-Coder-0.5B-Instruct-q4f16_1-MLC";
-const FAST_SMART_MOBILE_ID = "device:Qwen2.5-0.5B-Instruct-q4f16_1-MLC";
+const UNIFIED_MOBILE_ID = UNIFIED_OFFLINE_MODEL.id;
 
 export function routeTaskAutomatically(
   prompt: string,
@@ -40,41 +38,30 @@ export function routeTaskAutomatically(
   opts: { webEnabled: boolean; isOnline: boolean }
 ): RoutedAgentPlan {
   const clean = prompt.trim();
-  const cached = new Set(getSavedCachedModelIds());
-  const preferred = getPreferredMobileModelId();
-
-  // Always prefer an already-cached specialist model first; if nothing is cached yet, pick the fast lightweight default (~198 MB)!
-  const pickBestMobile = (cachedPriorityOrder: string[], firstDownloadDefault: string): string => {
-    for (const id of cachedPriorityOrder) {
-      if (cached.has(id)) return id;
-    }
-    if (preferred && cached.has(preferred)) return preferred;
-    return firstDownloadDefault;
-  };
 
   if (explicitMode === "image" || IMAGE_RE.test(clean)) {
     return {
       kind: "image",
-      label: "Image Creator Agent",
-      temperature: 0.6,
+      label: "Image Creator",
+      temperature: 0.5,
       maxTokens: 256,
       needsWebSearch: false,
       wantsImages: false,
       systemPrompt: "You are ZOONIE Image Creator.",
-      recommendedMobileModelId: pickBestMobile([FAST_DEFAULT_MOBILE_ID], FAST_DEFAULT_MOBILE_ID),
+      recommendedMobileModelId: UNIFIED_MOBILE_ID,
     };
   }
 
   if (explicitMode === "video" || VIDEO_RE.test(clean)) {
     return {
       kind: "video",
-      label: "Video Director Agent",
-      temperature: 0.6,
+      label: "Video Director",
+      temperature: 0.5,
       maxTokens: 256,
       needsWebSearch: false,
       wantsImages: false,
       systemPrompt: "You are ZOONIE Video Director.",
-      recommendedMobileModelId: pickBestMobile([FAST_DEFAULT_MOBILE_ID], FAST_DEFAULT_MOBILE_ID),
+      recommendedMobileModelId: UNIFIED_MOBILE_ID,
     };
   }
 
@@ -82,22 +69,13 @@ export function routeTaskAutomatically(
     return {
       kind: "code",
       label: "Coding Agent",
-      temperature: 0.2,
-      maxTokens: 512,
+      temperature: 0.25,
+      maxTokens: 440,
       needsWebSearch: false,
       wantsImages: false,
       systemPrompt:
-        "You are ZOONIE Coding Agent. Write clean, complete, directly runnable code inside fenced Markdown code blocks with the language tag. Keep explanations concise and practical.",
-      recommendedMobileModelId: pickBestMobile(
-        [
-          "device:Qwen2.5-Coder-1.5B-Instruct-q4f16_1-MLC",
-          FAST_CODER_MOBILE_ID,
-          FAST_SMART_MOBILE_ID,
-          "device:Llama-3.2-1B-Instruct-q4f16_1-MLC",
-          FAST_DEFAULT_MOBILE_ID,
-        ],
-        FAST_CODER_MOBILE_ID
-      ),
+        "You are ZOONIE. Write clean, complete, directly runnable code inside a fenced Markdown code block with the language tag, followed by a brief clear explanation.",
+      recommendedMobileModelId: UNIFIED_MOBILE_ID,
     };
   }
 
@@ -105,21 +83,13 @@ export function routeTaskAutomatically(
     return {
       kind: "reasoner",
       label: "Reasoning Agent",
-      temperature: 0.3,
-      maxTokens: 480,
+      temperature: 0.35,
+      maxTokens: 400,
       needsWebSearch: opts.webEnabled && opts.isOnline && WEB_RE.test(clean),
       wantsImages: opts.webEnabled && opts.isOnline && REAL_PHOTO_RE.test(clean),
       systemPrompt:
-        "You are ZOONIE Reasoning Agent. Break the problem down clearly step by step, verify logic and math, and give a crisp final answer.",
-      recommendedMobileModelId: pickBestMobile(
-        [
-          "device:DeepSeek-R1-Distill-Qwen-1.5B-q4f16_1-MLC",
-          "device:Llama-3.2-1B-Instruct-q4f16_1-MLC",
-          FAST_SMART_MOBILE_ID,
-          FAST_DEFAULT_MOBILE_ID,
-        ],
-        FAST_DEFAULT_MOBILE_ID
-      ),
+        "You are ZOONIE. Solve the problem step by step clearly and give a direct final answer.",
+      recommendedMobileModelId: UNIFIED_MOBILE_ID,
     };
   }
 
@@ -127,20 +97,13 @@ export function routeTaskAutomatically(
     return {
       kind: "writer",
       label: "Writing Agent",
-      temperature: 0.72,
-      maxTokens: 480,
+      temperature: 0.65,
+      maxTokens: 400,
       needsWebSearch: false,
       wantsImages: false,
       systemPrompt:
-        "You are ZOONIE Writing Agent. Write clear, natural, human-sounding prose tailored to the user's tone. Skip robotic openings.",
-      recommendedMobileModelId: pickBestMobile(
-        [
-          "device:Llama-3.2-1B-Instruct-q4f16_1-MLC",
-          FAST_SMART_MOBILE_ID,
-          FAST_DEFAULT_MOBILE_ID,
-        ],
-        FAST_DEFAULT_MOBILE_ID
-      ),
+        "You are ZOONIE. Write clear, natural, human-sounding prose directly without robotic filler.",
+      recommendedMobileModelId: UNIFIED_MOBILE_ID,
     };
   }
 
@@ -148,40 +111,26 @@ export function routeTaskAutomatically(
     return {
       kind: "web",
       label: REAL_PHOTO_RE.test(clean) ? "Visual Search Agent" : "Web Research Agent",
-      temperature: 0.45,
-      maxTokens: 440,
+      temperature: 0.4,
+      maxTokens: 380,
       needsWebSearch: true,
       wantsImages: true,
       systemPrompt:
-        "You are ZOONIE Web Research Agent. Use the provided live internet search results to give a concise, accurate, up-to-date answer in clean Markdown. Visual photos are already displayed alongside your reply.",
-      recommendedMobileModelId: pickBestMobile(
-        [
-          "device:Llama-3.2-1B-Instruct-q4f16_1-MLC",
-          FAST_SMART_MOBILE_ID,
-          FAST_DEFAULT_MOBILE_ID,
-        ],
-        FAST_DEFAULT_MOBILE_ID
-      ),
+        "You are ZOONIE. Use the provided live web results to give a clear, accurate, concise answer in clean Markdown.",
+      recommendedMobileModelId: UNIFIED_MOBILE_ID,
     };
   }
 
   return {
     kind: "chat",
-    label: "Fast Assistant",
-    temperature: 0.6,
-    maxTokens: 384,
+    label: "ZOONIE Assistant",
+    temperature: 0.45,
+    maxTokens: 360,
     needsWebSearch: false,
     wantsImages: false,
     systemPrompt:
-      "You are ZOONIE, a fast, warm, clear personal assistant. Give direct, helpful answers in clean Markdown without filler.",
-    recommendedMobileModelId: pickBestMobile(
-      [
-        FAST_DEFAULT_MOBILE_ID,
-        FAST_SMART_MOBILE_ID,
-        "device:Llama-3.2-1B-Instruct-q4f16_1-MLC",
-      ],
-      FAST_DEFAULT_MOBILE_ID
-    ),
+      "You are ZOONIE, a clear, accurate, concise personal AI assistant. Answer the user's question directly in clean Markdown and strictly follow any requested length limits.",
+    recommendedMobileModelId: UNIFIED_MOBILE_ID,
   };
 }
 

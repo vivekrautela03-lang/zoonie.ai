@@ -110,6 +110,19 @@ export function ZoonieAppShell() {
 
   const [section, setSection] = useState<ActiveSection>("chat");
   const [sidebarOpen, setSidebarOpen] = useState(false);
+  const [isInstalledApp, setIsInstalledApp] = useState(false);
+  const touchStartXRef = React.useRef<number | null>(null);
+
+  useEffect(() => {
+    if (typeof window === "undefined") return;
+    const ua = navigator.userAgent || "";
+    const standalone =
+      ua.includes("ZOONIE-Android") ||
+      window.matchMedia("(display-mode: standalone)").matches ||
+      Boolean((navigator as Navigator & { standalone?: boolean }).standalone) ||
+      Boolean((window as Window & { zoonieDesktop?: unknown }).zoonieDesktop);
+    setIsInstalledApp(standalone);
+  }, []);
 
   // Conversations & active chat
   const [conversations, setConversations] = useState<ConversationItem[]>([]);
@@ -400,6 +413,16 @@ export function ZoonieAppShell() {
 
       {/* LEFT SIDEBAR (Visible permanently on md+ >= 768px) */}
       <aside
+        onTouchStart={(e) => {
+          touchStartXRef.current = e.touches[0]?.clientX ?? null;
+        }}
+        onTouchEnd={(e) => {
+          if (touchStartXRef.current !== null) {
+            const dx = (e.changedTouches[0]?.clientX ?? touchStartXRef.current) - touchStartXRef.current;
+            if (dx < -50) setSidebarOpen(false);
+            touchStartXRef.current = null;
+          }
+        }}
         className={`fixed inset-y-0 left-0 z-50 flex w-[272px] shrink-0 flex-col border-r border-[#e5e7eb]/90 dark:border-white/8 bg-white dark:bg-[#13151c] pt-[env(safe-area-inset-top)] pb-[env(safe-area-inset-bottom)] md:pt-0 md:pb-0 transition-transform duration-200 md:static md:translate-x-0 ${
           sidebarOpen ? "translate-x-0" : "-translate-x-full"
         }`}
@@ -420,10 +443,15 @@ export function ZoonieAppShell() {
             </button>
             <button
               type="button"
-              onClick={() => setSidebarOpen(false)}
-              className="rounded-lg p-1 text-[#8b91a0] md:hidden cursor-pointer"
+              aria-label="Close menu"
+              title="Close menu"
+              onClick={(e) => {
+                e.stopPropagation();
+                setSidebarOpen(false);
+              }}
+              className="flex h-9 w-9 items-center justify-center rounded-xl border border-[#e5e7eb] dark:border-white/15 bg-[#f3f4f6] dark:bg-white/10 text-[#111217] dark:text-white active:scale-95 transition md:hidden cursor-pointer"
             >
-              <X className="h-4 w-4" />
+              <X className="h-5 w-5" />
             </button>
           </div>
 
@@ -536,18 +564,20 @@ export function ZoonieAppShell() {
           </div>
         </div>
 
-        {/* Get the App link + Bottom User Profile & Theme */}
+        {/* Get the App link (hidden automatically once running inside the installed Android/iOS/Desktop app!) */}
         <div className="border-t border-[#e5e7eb]/80 dark:border-white/8 bg-[#fafafb] dark:bg-[#111319]">
-          <Link
-            href="/download"
-            className="flex items-center justify-between px-3.5 py-2 text-[11.5px] font-medium text-[#5a5f6d] dark:text-[#a1a7b5] hover:bg-[#f3f4f6] dark:hover:bg-white/6 hover:text-[#111217] dark:hover:text-white transition border-b border-[#e5e7eb]/60 dark:border-white/6"
-          >
-            <span className="inline-flex items-center gap-2">
-              <Download className="h-3.5 w-3.5" />
-              <span>Download App</span>
-            </span>
-            <span className="text-[10px] opacity-65">Desktop &amp; Mobile</span>
-          </Link>
+          {!isInstalledApp && (
+            <Link
+              href="/download"
+              className="flex items-center justify-between px-3.5 py-2 text-[11.5px] font-medium text-[#5a5f6d] dark:text-[#a1a7b5] hover:bg-[#f3f4f6] dark:hover:bg-white/6 hover:text-[#111217] dark:hover:text-white transition border-b border-[#e5e7eb]/60 dark:border-white/6"
+            >
+              <span className="inline-flex items-center gap-2">
+                <Download className="h-3.5 w-3.5" />
+                <span>Download App</span>
+              </span>
+              <span className="text-[10px] opacity-65">Desktop &amp; Mobile</span>
+            </Link>
+          )}
           <div className="p-3 flex items-center justify-between gap-2">
           <div className="min-w-0 flex items-center gap-2.5">
             <div className="flex h-8 w-8 shrink-0 items-center justify-center rounded-xl bg-[#5b5ce6] text-xs font-bold text-white uppercase shadow-xs">
@@ -637,6 +667,7 @@ export function ZoonieAppShell() {
               onNavigate={setSection}
               preAttachedFile={preAttachedFile}
               onClearPreAttached={() => setPreAttachedFile(null)}
+              hasPreviousChats={conversations.length > 0}
             />
           )}
 

@@ -80,6 +80,7 @@ interface ChatWorkspaceProps {
   onNavigate: (section: ActiveSection) => void;
   preAttachedFile?: LibraryFileItem | null;
   onClearPreAttached?: () => void;
+  hasPreviousChats?: boolean;
 }
 
 function ThinkingDrawer({
@@ -140,8 +141,24 @@ export function ChatWorkspace({
   onNavigate,
   preAttachedFile,
   onClearPreAttached,
+  hasPreviousChats = false,
 }: ChatWorkspaceProps) {
   const [input, setInput] = useState("");
+  const [hasCompletedOnboarding, setHasCompletedOnboarding] = useState(false);
+
+  useEffect(() => {
+    if (typeof window === "undefined") return;
+    if (hasPreviousChats || window.localStorage.getItem("zoonie_onboarding_done_v1") === "1") {
+      setHasCompletedOnboarding(true);
+    }
+  }, [hasPreviousChats]);
+
+  const markOnboardingDone = () => {
+    setHasCompletedOnboarding(true);
+    if (typeof window !== "undefined") {
+      window.localStorage.setItem("zoonie_onboarding_done_v1", "1");
+    }
+  };
   const [chatMode, setChatMode] = useState<"auto" | "code" | "image" | "video">("auto");
   const [webEnabled, setWebEnabled] = useState(true);
   const [internetOnline, setInternetOnline] = useState<boolean | null>(null);
@@ -412,8 +429,8 @@ export function ChatWorkspace({
       onMessagesChange((prev) => [...prev, userMsg]);
     }
 
-    // Offline Image SVG generation on mobile when internet is off
-    if (plan.kind === "image" && action === "send" && !isOnlineNow) {
+    // Offline Image Generation — works whenever in Offline Mode (Web OFF, Airplane Mode, or Offline Omni selected!)
+    if (plan.kind === "image" && action === "send") {
       const cleanPrompt = content.replace(/^\/image\s+/i, "").trim() || content;
       const svgUrl = generateOfflineSvgDataUrl(cleanPrompt);
       const aMsg: ChatMessage = {
@@ -421,17 +438,17 @@ export function ChatWorkspace({
         conversation_id: conv.id,
         role: "assistant",
         content: `Created offline on your device for: **${cleanPrompt}**`,
-        model_name: "ZOONIE Offline Canvas",
+        model_name: "ZOONIE Offline Omni · Image",
         tokens_generated: 0,
-        latency_ms: 60,
+        latency_ms: 45,
         metadata: {
           media: {
             kind: "image",
             item: {
               id: `svg_${Date.now()}`,
-              filename: "zoonie_offline.svg",
+              filename: "zoonie_offline_art.svg",
               prompt: cleanPrompt,
-              engine: "ZOONIE Offline Device Art",
+              engine: "ZOONIE Offline Omni Art",
               width: 800,
               height: 800,
               url: svgUrl,
@@ -443,6 +460,7 @@ export function ChatWorkspace({
       };
       appendOfflineMessage(conv.id, aMsg);
       onMessagesChange((prev) => [...prev, aMsg]);
+      void onRefreshConversations();
       return;
     }
 
@@ -532,7 +550,7 @@ export function ChatWorkspace({
         conversation_id: conv.id,
         role: "assistant",
         content: finalText,
-        model_name: `${plan.label} · ${res.model.replace("device:", "").split("-Instruct")[0]}`,
+        model_name: `ZOONIE Offline Omni`,
         tokens_generated: res.tokens,
         latency_ms: res.latencyMs,
         metadata: {
@@ -817,6 +835,7 @@ export function ChatWorkspace({
   ) => {
     const content = (overrideText ?? input).trim();
     if (!content || streaming) return;
+    markOnboardingDone();
     const modeToUse = overrideMode ?? chatMode;
     setChatError(null);
     setInput("");
@@ -1100,12 +1119,17 @@ export function ChatWorkspace({
                   className="inline-flex items-center gap-1.5 rounded-full border border-[#5b5ce6]/30 bg-white dark:bg-[#171921] px-3 py-1 text-[11px] font-medium text-[#5b5ce6] shadow-2xs active:scale-95 transition cursor-pointer"
                 >
                   <Download className="h-3 w-3" />
-                  <span>Download Offline AI (198 MB)</span>
+                  <span>Download Offline AI (276 MB)</span>
                 </button>
               )}
             </div>
           )}
           {messages.length === 0 && !streaming ? (
+            hasCompletedOnboarding && !(isLocalBackend() && modelsLoaded && (!ollamaRunning || chatModels.length === 0)) ? (
+              <div className="flex min-h-[42vh] flex-col items-center justify-center text-center animate-zoonie-enter">
+                <ZoonieLogo variant="mark" className="h-10 sm:h-12 w-auto opacity-85" />
+              </div>
+            ) : (
             <div className="relative flex flex-col items-center justify-start pt-4 pb-4 sm:py-14 text-center animate-zoonie-enter">
               <div
                 aria-hidden="true"
@@ -1215,6 +1239,7 @@ export function ChatWorkspace({
                 </div>
               )}
             </div>
+            )
           ) : (
             <>
               {messages.map((msg) => (
