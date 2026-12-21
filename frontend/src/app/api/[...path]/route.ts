@@ -546,34 +546,78 @@ async function handleRequest(req: Request, segments: string[]) {
       const isImageReq =
         mode === "image" ||
         String(body.model || "") === "zoonie:image" ||
-        /^(?:\/image\b|(?:generate|create|draw|make)\s+(?:me\s+)?(?:an?\s+)?(?:image|picture|photo|illustration|artwork|logo)\b)/i.test(content);
+        /^(?:\/image\b|(?:(?:can\s+you|could\s+you|please)\s+)*(?:(?:draw|paint|sketch|illustrate)\s+(?:me\s+)?\S|(?:generate|create|make|design|render)\s+(?:me\s+)?(?:an?\s+)?(?:image|picture|photo|illustration|artwork|logo|poster|drawing|icon|wallpaper)\b))/i.test(content);
 
       if (isImageReq && action === "send") {
         const cleanPrompt = content.replace(/^\/image\s+/i, "").trim() || content;
-        send({ type: "start", model: "ZOONIE Live FLUX", mode: "image", status_text: "Creating your image...", sources: [], memories: [], web_sources: [] });
+        send({ type: "start", model: "ZOONIE Live FLUX", mode: "image", status_text: "Creating your picture...", sources: [], memories: [], web_sources: [], web_images: [] });
         const seed = Math.floor(Math.random() * 999999);
-        const imgUrl = `https://image.pollinations.ai/prompt/${encodeURIComponent(cleanPrompt)}?width=1024&height=1024&seed=${seed}&nologo=true&model=flux`;
-        const item = {
-          id: `img_${crypto.randomBytes(5).toString("hex")}`,
-          filename: `zoonie_${seed}.jpg`,
-          prompt: cleanPrompt,
-          engine: "ZOONIE Live FLUX",
-          style: "Cinematic",
-          width: 1024,
-          height: 1024,
-          url: imgUrl,
-          created_at: nowIso(),
-        };
+        const imgUrl = `https://image.pollinations.ai/prompt/${encodeURIComponent(cleanPrompt)}?width=768&height=768&seed=${seed}&nologo=true&model=flux`;
+
+        // Verify live AI image generator actually returns HTTP 200 (never render Pollinations' HTTP 503 "Busy right now" placeholder!)
+        let generatedDataUrl: string | null = null;
+        try {
+          const probe = await fetch(imgUrl, {
+            headers: { "User-Agent": "Mozilla/5.0" },
+            signal: AbortSignal.timeout(12000),
+          });
+          const ct = probe.headers.get("content-type") || "";
+          if (probe.status === 200 && ct.startsWith("image/")) {
+            const buf = Buffer.from(await probe.arrayBuffer());
+            if (buf.length > 5000) {
+              generatedDataUrl = `data:${ct.split(";")[0]};base64,${buf.toString("base64")}`;
+            }
+          }
+        } catch {
+          generatedDataUrl = null;
+        }
+
+        if (generatedDataUrl) {
+          const item = {
+            id: `img_${crypto.randomBytes(5).toString("hex")}`,
+            filename: `zoonie_${seed}.jpg`,
+            prompt: cleanPrompt,
+            engine: "ZOONIE Live FLUX",
+            style: "Cinematic",
+            width: 768,
+            height: 768,
+            url: generatedDataUrl,
+            created_at: nowIso(),
+          };
+          const aMsg: CloudMessage = {
+            id: `msg_${crypto.randomBytes(6).toString("hex")}`,
+            conversation_id: convId,
+            user_id: user.id,
+            role: "assistant",
+            content: `Here is the image I created for: **${cleanPrompt}**`,
+            model_name: "ZOONIE Live FLUX",
+            tokens_generated: 0,
+            latency_ms: 900,
+            metadata: { media: { kind: "image", item } },
+            created_at: nowIso(),
+            updated_at: nowIso(),
+          };
+          msgList.push(aMsg);
+          store.messages.set(convId, msgList);
+          send({ type: "done", stopped: false, message: aMsg });
+          return;
+        }
+
+        // If free AI image generator is currently at capacity (HTTP 503), immediately fetch crisp real photos via Openverse + Wikimedia!
+        const fallbackPhotos = await searchWebImages(cleanPrompt, 4);
         const aMsg: CloudMessage = {
           id: `msg_${crypto.randomBytes(6).toString("hex")}`,
           conversation_id: convId,
           user_id: user.id,
           role: "assistant",
-          content: `Here is the image I created for: **${cleanPrompt}**`,
-          model_name: "ZOONIE Live FLUX",
+          content:
+            fallbackPhotos.length > 0
+              ? `Here are real pictures matching **${cleanPrompt}** *(the free cloud AI generator is temporarily at capacity, so I pulled high-resolution photos for you — tap any picture to enlarge)*:`
+              : `The free online AI image generator is temporarily busy. Try again in a few seconds, or use the **ZOONIE Desktop App** for unlimited offline image generation.`,
+          model_name: fallbackPhotos.length > 0 ? "Image Creator · Live Photos" : "ZOONIE Live Image",
           tokens_generated: 0,
-          latency_ms: 400,
-          metadata: { media: { kind: "image", item } },
+          latency_ms: 1100,
+          metadata: { web_images: fallbackPhotos },
           created_at: nowIso(),
           updated_at: nowIso(),
         };

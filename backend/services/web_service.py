@@ -46,7 +46,7 @@ def _clean_html(text: str) -> str:
 
 def _extract_keywords(query: str) -> str:
     cleaned = re.sub(
-        r"^(?:can\s+you\s+|please\s+)?(?:show\s+(?:me\s+)?(?:some\s+|a\s+)?(?:pictures?|photos?|images?|pics?)\s+(?:of\s+)?|(?:pictures?|photos?|images?|pics?)\s+of\s+|what\s+does\s+|what\s+is|who\s+is|where\s+is|when\s+was|tell\s+me\s+about|explain|define|how\s+does|how\s+to)\s+",
+        r"^(?:(?:can\s+you|could\s+you|please)\s+)*(?:(?:show|give|find|get|display)\s+(?:me\s+)?(?:some\s+|a\s+|the\s+)?(?:pictures?|photos?|images?|pics?)\s+(?:of\s+)?|(?:pictures?|photos?|images?|pics?)\s+of\s+|what\s+does\s+|what\s+is\s+|who\s+is\s+|where\s+is\s+|when\s+was\s+|tell\s+me\s+about\s+|explain\s+|define\s+|how\s+does\s+|how\s+to\s+)",
         "",
         query.strip(),
         flags=re.IGNORECASE,
@@ -62,7 +62,7 @@ def _extract_keywords(query: str) -> str:
 
 
 _SKIP_IMG_RE = re.compile(
-    r"(\.svg(\?|$)|\.ogg|\.ogv|\.webm|\.pdf|location_map|locator_map|flag_of|coat_of_arms|commons-logo|wiki|ambox|question_book|edit-clear|symbol_|icon_|map_of|blank_map|red_pog|blue_pog|disambig|padlock)",
+    r"(\.svg(\?|$)|\.ogg|\.ogv|\.webm|\.pdf|location_map|locator_map|flag_of|coat_of_arms|commons-logo|wikipedia-logo|wikimedia-logo|ambox|question_book|edit-clear|symbol_|icon_|map_of|blank_map|red_pog|blue_pog|disambig|padlock)",
     re.IGNORECASE,
 )
 

@@ -684,11 +684,16 @@ export function ChatWorkspace({
       }
 
       // 3. If free online cloud is on cooldown:
-      //    - If user ALREADY has an on-device model cached in IndexedDB, answer immediately on-device!
-      //    - Else if we have live web sources for a factual/web question, deliver a clean instant web answer!
+      //    - If user asked for pictures/visual web facts AND we have live photos/web sources, deliver them cleanly in <1s!
+      //    - Else if user ALREADY has an on-device model cached in IndexedDB, answer immediately on-device!
       //    - Else seamlessly load the lightweight ~198 MB on-device AI (WebGPU IndexedDB -> WASM fallback)!
       const hasCachedDeviceModel = getSavedCachedModelIds().length > 0;
-      if (!hasCachedDeviceModel && (webSources.length > 0 || webImages.length > 0) && plan.kind !== "code" && plan.kind !== "writer") {
+      const preferInstantVisualWeb =
+        (webImages.length > 0 || (!hasCachedDeviceModel && webSources.length > 0)) &&
+        plan.kind !== "code" &&
+        plan.kind !== "writer";
+
+      if (preferInstantVisualWeb && (webSources.length > 0 || webImages.length > 0)) {
         const lead = webSources[0];
         const extras = webSources.slice(1, 4);
         let ans = lead ? `### ${lead.title}\n${lead.snippet}\n` : `Here are pictures for **${content}**.`;

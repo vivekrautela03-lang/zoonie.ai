@@ -16,7 +16,7 @@ export interface RoutedAgentPlan {
 }
 
 const IMAGE_RE =
-  /^(?:\/image\b|(?:can\s+you\s+|please\s+)?(?:generate|create|draw|make|design|paint|render)\s+(?:me\s+)?(?:an?\s+)?(?:image|picture|photo|illustration|artwork|logo|poster|drawing|icon|wallpaper)\b)/i;
+  /^(?:\/image\b|(?:(?:can\s+you|could\s+you|please)\s+)*(?:(?:draw|paint|sketch|illustrate)\s+(?:me\s+)?\S|(?:generate|create|make|design|render)\s+(?:me\s+)?(?:an?\s+)?(?:image|picture|photo|illustration|artwork|logo|poster|drawing|icon|wallpaper)\b))/i;
 const REAL_PHOTO_RE =
   /\b(?:show\s+(?:me\s+)?(?:some\s+|a\s+)?(?:pictures?|photos?|images?|pics?)\s+of|(?:pictures?|photos?|images?|pics?)\s+of|what\s+does\s+.+\s+look\s+like|with\s+(?:pictures?|photos?|images?))\b/i;
 const VIDEO_RE =

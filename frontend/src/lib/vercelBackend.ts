@@ -209,7 +209,7 @@ function cleanKeywords(query: string): string {
   return (
     query
       .replace(
-        /^(?:can\s+you\s+|please\s+)?(?:show\s+(?:me\s+)?(?:some\s+|a\s+)?(?:pictures?|photos?|images?|pics?)\s+(?:of\s+)?|(?:pictures?|photos?|images?|pics?)\s+of\s+|what\s+does\s+|what\s+do\s+|what\s+is|what's|whats|who\s+is|who's|where\s+is|when\s+was|tell\s+me\s+about|explain\s+to\s+me|explain|define|describe|search\s+for|look\s+up|google|how\s+does|how\s+do|why\s+does|why\s+is)\s+/i,
+        /^(?:(?:can\s+you|could\s+you|please)\s+)*(?:(?:show|give|find|get|display)\s+(?:me\s+)?(?:some\s+|a\s+|the\s+)?(?:pictures?|photos?|images?|pics?)\s+(?:of\s+)?|(?:pictures?|photos?|images?|pics?)\s+of\s+|(?:draw|paint|sketch|illustrate|generate|create|make|render)\s+(?:me\s+)?(?:(?:an?\s+)?(?:image|picture|photo|illustration|artwork|drawing)\s+(?:of\s+)?)?(?:an?\s+)?|what\s+does\s+|what\s+do\s+|what\s+is\s+|what's\s+|whats\s+|who\s+is\s+|who's\s+|where\s+is\s+|when\s+was\s+|tell\s+me\s+about\s+|explain\s+to\s+me\s+|explain\s+|define\s+|describe\s+|search\s+for\s+|look\s+up\s+|google\s+|how\s+does\s+|how\s+do\s+|why\s+does\s+|why\s+is\s+)/i,
         ""
       )
       .replace(
@@ -222,8 +222,22 @@ function cleanKeywords(query: string): string {
   );
 }
 
+const PHOTO_STOP_WORDS = new Set([
+  "a", "an", "the", "cute", "beautiful", "pretty", "nice", "cool", "awesome", "amazing",
+  "realistic", "cinematic", "wearing", "holding", "standing", "sitting", "running",
+  "in", "on", "at", "with", "of", "for", "to", "from", "by", "and", "or", "very", "super",
+]);
+
+function simplifyPhotoQuery(kw: string): string {
+  const words = kw
+    .split(/\s+/)
+    .map((w) => w.replace(/[^a-zA-Z0-9'-]/g, ""))
+    .filter((w) => w.length > 1 && !PHOTO_STOP_WORDS.has(w.toLowerCase()));
+  return words.slice(0, 3).join(" ") || kw;
+}
+
 const SKIP_IMAGE_RE =
-  /(\.svg(\?|$)|\.ogg|\.ogv|\.webm|\.pdf|location_map|locator_map|flag_of|coat_of_arms|commons-logo|wiki|ambox|question_book|edit-clear|symbol_|icon_|map_of|blank_map|red_pog|blue_pog|disambig|padlock|nuvola|crystal_clear)/i;
+  /(\.svg(\?|$)|\.ogg|\.ogv|\.webm|\.pdf|location_map|locator_map|flag_of|coat_of_arms|commons-logo|wikipedia-logo|wikimedia-logo|ambox|question_book|edit-clear|symbol_|icon_|map_of|blank_map|red_pog|blue_pog|disambig|padlock|nuvola|crystal_clear)/i;
 
 function normalizeMediaUrl(raw: string): string {
   if (!raw) return "";
@@ -241,117 +255,124 @@ export async function searchWebImages(query: string, maxImages = 4): Promise<Web
   const kw = cleanKeywords(cleanQ);
   const ua = { "User-Agent": "ZOONIE-Assistant/1.0 (https://zoonieai.vercel.app)" };
 
+  const collected: WebImageHit[] = [];
+  const seen = new Set<string>();
+  const addImg = (thumbUrl: string, fullUrl: string, caption: string, srcUrl: string, sourceLabel = "Wikimedia") => {
+    const t = normalizeMediaUrl(thumbUrl);
+    const u = normalizeMediaUrl(fullUrl || thumbUrl);
+    if (!t || !t.startsWith("http") || SKIP_IMAGE_RE.test(t) || SKIP_IMAGE_RE.test(u)) return;
+    const key = t.split("?")[0].toLowerCase();
+    if (seen.has(key)) return;
+    seen.add(key);
+    collected.push({
+      thumbUrl: t,
+      url: u,
+      title: caption.replace(/^File:/i, "").replace(/\.[a-z0-9]{2,5}$/i, "").replace(/_/g, " ").trim().slice(0, 72) || kw,
+      sourceUrl: srcUrl,
+      sourceLabel,
+    });
+  };
+
   try {
     // 1. Find the canonical Wikipedia article title(s) for the topic
-    const sr = await fetch(
-      `https://en.wikipedia.org/w/api.php?action=query&list=search&srsearch=${encodeURIComponent(kw)}&srlimit=3&format=json&utf8=1`,
-      { headers: ua, signal: AbortSignal.timeout(2600) }
-    );
-    if (!sr.ok) return [];
-    const data = (await sr.json()) as { query?: { search?: Array<{ title: string }> } };
-    const titles = (data?.query?.search || []).map((h) => h.title).filter(Boolean);
-    if (titles.length === 0) return [];
-
-    const topTitle = titles[0];
-    const encodedTop = encodeURIComponent(topTitle.replace(/\s+/g, "_"));
-    const pageUrl = `https://en.wikipedia.org/wiki/${encodedTop}`;
-
-    const collected: WebImageHit[] = [];
-    const seen = new Set<string>();
-    const addImg = (thumbUrl: string, fullUrl: string, caption: string, srcUrl: string) => {
-      const t = normalizeMediaUrl(thumbUrl);
-      const u = normalizeMediaUrl(fullUrl || thumbUrl);
-      if (!t || !t.startsWith("http") || SKIP_IMAGE_RE.test(t) || SKIP_IMAGE_RE.test(u)) return;
-      const key = t.split("?")[0].toLowerCase();
-      if (seen.has(key)) return;
-      seen.add(key);
-      collected.push({
-        thumbUrl: t,
-        url: u,
-        title: caption.replace(/^File:/i, "").replace(/\.[a-z0-9]{2,5}$/i, "").replace(/_/g, " ").trim().slice(0, 72) || topTitle,
-        sourceUrl: srcUrl,
-        sourceLabel: "Wikimedia",
-      });
-    };
-
-    // 2. Fetch primary hero summary image AND full article media gallery in parallel
-    const [sumRes, mediaRes] = await Promise.allSettled([
-      fetch(`https://en.wikipedia.org/api/rest_v1/page/summary/${encodedTop}`, {
-        headers: ua,
-        signal: AbortSignal.timeout(2400),
-      }),
-      fetch(`https://en.wikipedia.org/api/rest_v1/page/media-list/${encodedTop}`, {
-        headers: ua,
-        signal: AbortSignal.timeout(2600),
-      }),
-    ]);
-
-    if (sumRes.status === "fulfilled" && sumRes.value.ok) {
-      const s = (await sumRes.value.json()) as {
-        title?: string;
-        thumbnail?: { source?: string };
-        originalimage?: { source?: string };
-        content_urls?: { desktop?: { page?: string } };
-      };
-      if (s?.thumbnail?.source || s?.originalimage?.source) {
-        addImg(
-          s.thumbnail?.source || s.originalimage?.source || "",
-          s.originalimage?.source || s.thumbnail?.source || "",
-          s.title || topTitle,
-          s?.content_urls?.desktop?.page || pageUrl
-        );
+    let topTitle = "";
+    try {
+      const sr = await fetch(
+        `https://en.wikipedia.org/w/api.php?action=query&list=search&srsearch=${encodeURIComponent(kw)}&srlimit=3&format=json&utf8=1`,
+        { headers: ua, signal: AbortSignal.timeout(2600) }
+      );
+      if (sr.ok) {
+        const data = (await sr.json()) as { query?: { search?: Array<{ title: string }> } };
+        topTitle = (data?.query?.search || []).map((h) => h.title).find(Boolean) || "";
       }
+    } catch {
+      topTitle = "";
     }
 
-    if (mediaRes.status === "fulfilled" && mediaRes.value.ok) {
-      const m = (await mediaRes.value.json()) as {
-        items?: Array<{
-          type?: string;
+    if (topTitle) {
+      const encodedTop = encodeURIComponent(topTitle.replace(/\s+/g, "_"));
+      const pageUrl = `https://en.wikipedia.org/wiki/${encodedTop}`;
+
+      // 2. Fetch primary hero summary image AND full article media gallery in parallel
+      const [sumRes, mediaRes] = await Promise.allSettled([
+        fetch(`https://en.wikipedia.org/api/rest_v1/page/summary/${encodedTop}`, {
+          headers: ua,
+          signal: AbortSignal.timeout(2400),
+        }),
+        fetch(`https://en.wikipedia.org/api/rest_v1/page/media-list/${encodedTop}`, {
+          headers: ua,
+          signal: AbortSignal.timeout(2600),
+        }),
+      ]);
+
+      if (sumRes.status === "fulfilled" && sumRes.value.ok) {
+        const s = (await sumRes.value.json()) as {
           title?: string;
-          caption?: { text?: string };
-          srcset?: Array<{ src?: string; scale?: string }>;
-        }>;
-      };
-      for (const item of m?.items || []) {
-        if (collected.length >= maxImages) break;
-        if (item.type !== "image" || !Array.isArray(item.srcset) || item.srcset.length === 0) continue;
-        const thumb = item.srcset[0]?.src || "";
-        const hiRes = item.srcset[item.srcset.length - 1]?.src || thumb;
-        const cap = item.caption?.text || item.title || topTitle;
-        addImg(thumb, hiRes, cap, pageUrl);
+          thumbnail?: { source?: string };
+          originalimage?: { source?: string };
+          content_urls?: { desktop?: { page?: string } };
+        };
+        if (s?.thumbnail?.source || s?.originalimage?.source) {
+          addImg(
+            s.thumbnail?.source || s.originalimage?.source || "",
+            s.originalimage?.source || s.thumbnail?.source || "",
+            s.title || topTitle,
+            s?.content_urls?.desktop?.page || pageUrl
+          );
+        }
+      }
+
+      if (mediaRes.status === "fulfilled" && mediaRes.value.ok) {
+        const m = (await mediaRes.value.json()) as {
+          items?: Array<{
+            type?: string;
+            title?: string;
+            caption?: { text?: string };
+            srcset?: Array<{ src?: string; scale?: string }>;
+          }>;
+        };
+        for (const item of m?.items || []) {
+          if (collected.length >= maxImages) break;
+          if (item.type !== "image" || !Array.isArray(item.srcset) || item.srcset.length === 0) continue;
+          const thumb = item.srcset[0]?.src || "";
+          const hiRes = item.srcset[item.srcset.length - 1]?.src || thumb;
+          const cap = item.caption?.text || item.title || topTitle;
+          addImg(thumb, hiRes, cap, pageUrl);
+        }
       }
     }
 
-    // 3. If still < 2 images, pull pageimages from secondary matching articles
-    if (collected.length < 2 && titles.length > 1) {
-      try {
-        const pi = await fetch(
-          `https://en.wikipedia.org/w/api.php?action=query&titles=${encodeURIComponent(titles.slice(0, 3).join("|"))}&prop=pageimages|info&inprop=url&piprop=thumbnail|original&pithumbsize=640&format=json`,
-          { headers: ua, signal: AbortSignal.timeout(2200) }
+    // 3. Openverse high-res Creative Commons photo search (fills in rich real photography for animals, places, objects, scenes!)
+    if (collected.length < maxImages) {
+      const fetchOpenverse = async (searchPhrase: string) => {
+        const ovRes = await fetch(
+          `https://api.openverse.org/v1/images/?q=${encodeURIComponent(searchPhrase)}&page_size=${maxImages}`,
+          { headers: ua, signal: AbortSignal.timeout(2800) }
         );
-        if (pi.ok) {
-          const pj = (await pi.json()) as {
-            query?: {
-              pages?: Record<
-                string,
-                { title?: string; fullurl?: string; thumbnail?: { source?: string }; original?: { source?: string } }
-              >;
-            };
-          };
-          for (const pg of Object.values(pj?.query?.pages || {})) {
-            if (collected.length >= maxImages) break;
-            if (pg?.thumbnail?.source) {
-              addImg(
-                pg.thumbnail.source,
-                pg.original?.source || pg.thumbnail.source,
-                pg.title || topTitle,
-                pg.fullurl || pageUrl
-              );
-            }
+        if (!ovRes.ok) return;
+        const ovData = (await ovRes.json()) as {
+          results?: Array<{ title?: string; thumbnail?: string; url?: string; foreign_landing_url?: string }>;
+        };
+        for (const item of ovData?.results || []) {
+          if (collected.length >= maxImages) break;
+          const thumb = item.thumbnail || item.url || "";
+          const full = item.url || item.thumbnail || "";
+          if (thumb) {
+            addImg(thumb, full, item.title || searchPhrase, item.foreign_landing_url || full);
+          }
+        }
+      };
+
+      try {
+        await fetchOpenverse(kw);
+        if (collected.length < 2) {
+          const shortKw = simplifyPhotoQuery(kw);
+          if (shortKw && shortKw.toLowerCase() !== kw.toLowerCase()) {
+            await fetchOpenverse(shortKw);
           }
         }
       } catch {
-        // ignore fallback error
+        // ignore openverse fallback error
       }
     }
 
