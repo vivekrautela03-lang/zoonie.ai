@@ -391,6 +391,14 @@ _VIDEO_INTENT_RE = re.compile(
     re.IGNORECASE,
 )
 _CODE_INTENT_RE = re.compile(r"^/code\b", re.IGNORECASE)
+_AUTO_CODE_TASK_RE = re.compile(
+    r"\b(write|create|build|fix|debug|refactor|implement)\b.{0,45}\b(python|javascript|typescript|html|css|react|nextjs|node|sql|java|c\+\+|rust|go|bash|powershell|script|function|component|api|website|app|program|algorithm)\b|```",
+    re.IGNORECASE,
+)
+_AUTO_REASON_TASK_RE = re.compile(
+    r"\b(prove|derive|step[\s-]by[\s-]step|compare|pros and cons|trade-?offs?|solve equation|probability|logic puzzle|architecture)\b",
+    re.IGNORECASE,
+)
 _FENCED_CODE_RE = re.compile(r"```([a-zA-Z0-9_-]*)\n([\s\S]*?)```")
 
 # Only run live web search when the query actually asks for current/live/external facts
@@ -756,15 +764,17 @@ async def websocket_chat(websocket: WebSocket):
                 None,
             )
 
+            is_auto_code = bool(profile and profile["id"] == "zoonie:auto" and _AUTO_CODE_TASK_RE.search(cleaned_prompt))
+            is_auto_reason = bool(profile and profile["id"] == "zoonie:auto" and not is_auto_code and _AUTO_REASON_TASK_RE.search(cleaned_prompt))
+
             if profile:
-                if profile["id"] == "zoonie:coder" and coder_pick:
+                if (profile["id"] == "zoonie:coder" or is_auto_code or effective_mode == "code") and coder_pick:
                     model_name = coder_pick
-                elif profile["id"] == "zoonie:reasoner" and reasoner_pick:
+                    effective_mode = "code"
+                elif (profile["id"] == "zoonie:reasoner" or is_auto_reason) and reasoner_pick:
                     model_name = reasoner_pick
                 elif has_attached_image and vision_pick:
                     model_name = vision_pick
-                elif effective_mode == "code" and coder_pick:
-                    model_name = coder_pick
                 else:
                     # ZOONIE Auto / Creative: pick the fastest GPU-resident model (llama3.2:3b) for instant replies!
                     model_name = fast_chat_pick
@@ -880,10 +890,10 @@ async def websocket_chat(websocket: WebSocket):
             needs_large_ctx = bool(sources or web_sources or effective_mode == "code")
             target_ctx = (pref.context_length if pref else 8192) if needs_large_ctx else min(pref.context_length if pref else 4096, 4096)
 
-            # Disable hidden chain-of-thought on qwen3.5 unless user explicitly picked ZOONIE Reasoner or deepseek-r1
+            # Enable thinking for ZOONIE Reasoner or auto-detected reasoning tasks on qwen3
             use_thinking: bool | None = None
             if "qwen3" in model_name.lower():
-                use_thinking = bool(profile and profile["id"] == "zoonie:reasoner")
+                use_thinking = bool((profile and profile["id"] == "zoonie:reasoner") or is_auto_reason)
 
             options = {
                 "temperature": (

@@ -28,15 +28,27 @@ export interface MobileModelSpec {
 
 export const MOBILE_OFFLINE_MODELS: MobileModelSpec[] = [
   {
+    id: "device:SmolLM2-135M-Instruct-q0f16-MLC",
+    mlcId: "SmolLM2-135M-Instruct-q0f16-MLC",
+    onnxId: "HuggingFaceTB/SmolLM2-135M-Instruct",
+    label: "SmolLM2 135M (Instant Phone)",
+    family: "SmolLM2",
+    category: "Fast Mobile",
+    sizeLabel: "~95 MB",
+    ramGb: 1,
+    description: "Fastest offline phone model (~95 MB) — downloads in seconds and answers fast on ANY phone (WebGPU + CPU WASM).",
+    supportsWasmFallback: true,
+  },
+  {
     id: "device:SmolLM2-360M-Instruct-q4f16_1-MLC",
     mlcId: "SmolLM2-360M-Instruct-q4f16_1-MLC",
     onnxId: "HuggingFaceTB/SmolLM2-360M-Instruct",
-    label: "SmolLM2 360M (Phone Fast)",
+    label: "SmolLM2 360M (Phone Balanced)",
     family: "SmolLM2",
     category: "Fast Mobile",
     sizeLabel: "~260 MB",
     ramGb: 2,
-    description: "Ultra-lightweight model that downloads fast and runs offline on any phone (WebGPU + CPU WASM).",
+    description: "Balanced lightweight model that runs offline on any phone (WebGPU + CPU WASM).",
     supportsWasmFallback: true,
   },
   {
@@ -439,9 +451,9 @@ export async function streamMobileChat(
         : undefined;
 
     const out = await generator(messages, {
-      max_new_tokens: Math.min(options.maxTokens ?? 256, 280),
-      temperature: options.temperature ?? 0.6,
-      do_sample: true,
+      max_new_tokens: Math.min(options.maxTokens ?? 192, 220),
+      do_sample: false,
+      repetition_penalty: 1.12,
       ...(streamer ? { streamer } : {}),
     });
 

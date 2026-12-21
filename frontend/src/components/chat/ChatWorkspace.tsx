@@ -44,6 +44,7 @@ import {
   isDeviceModelId,
   streamMobileChat,
 } from "@/lib/mobileLocalAI";
+import { routeTaskAutomatically, tryDirectBrowserOnlineLLM } from "@/lib/agentRouter";
 import { appendOfflineMessage, saveOfflineConversation } from "@/lib/offlineStore";
 import type {
   ActiveSection,
@@ -323,22 +324,22 @@ export function ChatWorkspace({
   const runOnDeviceMobileChat = async (
     conv: ConversationItem,
     content: string,
-    modeToUse: string,
-    action: "send" | "regenerate" | "continue"
+    modeToUse: "auto" | "code" | "image" | "video",
+    action: "send" | "regenerate" | "continue",
+    opts?: { skipUserMessage?: boolean; preFetchedWebSources?: WebSource[] }
   ) => {
     sseAbortRef.current?.abort();
     const ctrl = new AbortController();
     sseAbortRef.current = ctrl;
 
-    const chosenDeviceModel =
-      isDeviceModelId(activeModel)
-        ? activeModel
-        : modeToUse === "code"
-          ? "device:Qwen2.5-Coder-1.5B-Instruct-q4f16_1-MLC"
-          : getPreferredMobileModelId() || MOBILE_OFFLINE_MODELS[0].id;
+    const isOnlineNow = typeof navigator !== "undefined" ? navigator.onLine : false;
+    const plan = routeTaskAutomatically(content, modeToUse, { webEnabled, isOnline: isOnlineNow });
+    const chosenDeviceModel = isDeviceModelId(activeModel)
+      ? activeModel
+      : plan.recommendedMobileModelId || getPreferredMobileModelId() || MOBILE_OFFLINE_MODELS[0].id;
 
     const nowIso = new Date().toISOString();
-    if (action === "send") {
+    if (action === "send" && !opts?.skipUserMessage) {
       const userMsg: ChatMessage = {
         id: `u_${Date.now()}`,
         conversation_id: conv.id,
@@ -347,7 +348,7 @@ export function ChatWorkspace({
         model_name: null,
         tokens_generated: 0,
         latency_ms: 0,
-        metadata: { mode: modeToUse },
+        metadata: { mode: plan.kind },
         created_at: nowIso,
         updated_at: nowIso,
       };
@@ -357,10 +358,7 @@ export function ChatWorkspace({
     }
 
     // Offline Image SVG generation on mobile when internet is off
-    const isImageReq =
-      modeToUse === "image" ||
-      /^(?:\/image\b|(?:generate|create|draw|make)\s+(?:me\s+)?(?:an?\s+)?(?:image|picture|photo|artwork)\b)/i.test(content);
-    if (isImageReq && action === "send" && !navigator.onLine) {
+    if (plan.kind === "image" && action === "send" && !isOnlineNow) {
       const cleanPrompt = content.replace(/^\/image\s+/i, "").trim() || content;
       const svgUrl = generateOfflineSvgDataUrl(cleanPrompt);
       const aMsg: ChatMessage = {
@@ -394,10 +392,11 @@ export function ChatWorkspace({
     }
 
     setStreaming(true);
-    setStatusText("Preparing on-device offline model...");
+    setStatusText(`${plan.label} · Loading offline model...`);
     setStreamingContent("");
     setStreamingThinking("");
     setStreamingThinkingMs(0);
+    setStreamingWebSources(opts?.preFetchedWebSources || []);
     setLiveTokens(0);
     setChatError(null);
 
@@ -407,15 +406,16 @@ export function ChatWorkspace({
     const thinkStart = performance.now();
 
     try {
+      let sys = plan.systemPrompt;
+      if (opts?.preFetchedWebSources && opts.preFetchedWebSources.length > 0) {
+        sys +=
+          "\n\nLive Internet Search Results (use these facts to answer accurately):\n" +
+          opts.preFetchedWebSources.map((w, i) => `[${i + 1}] ${w.title}: ${w.snippet}`).join("\n");
+      }
+
       const historyMsgs: Array<{ role: "system" | "user" | "assistant"; content: string }> = [
-        {
-          role: "system",
-          content:
-            modeToUse === "code"
-              ? "You are ZOONIE running 100% offline on the user's device. Write clean, complete, runnable code in fenced code blocks."
-              : "You are ZOONIE, a helpful, clear, warm personal AI assistant running 100% offline on the user's device. Be direct, natural, and concise.",
-        },
-        ...messages.slice(-6).map((m) => ({ role: m.role as "user" | "assistant", content: m.content })),
+        { role: "system", content: sys },
+        ...messages.slice(-4).map((m) => ({ role: m.role as "user" | "assistant", content: m.content })),
       ];
       if (action === "continue") {
         historyMsgs.push({ role: "user", content: "Continue directly from where you left off." });
@@ -425,11 +425,11 @@ export function ChatWorkspace({
 
       const res = await streamMobileChat(historyMsgs, {
         modelId: chosenDeviceModel,
-        temperature: modeToUse === "code" ? 0.25 : 0.6,
-        maxTokens: 384,
+        temperature: plan.temperature,
+        maxTokens: Math.min(plan.maxTokens, 320),
         signal: ctrl.signal,
         onLoadProgress: (info) => {
-          setStatusText(`${info.text} (${info.percent}%)`);
+          setStatusText(`${plan.label} · ${info.text} (${info.percent}%)`);
         },
         onToken: (delta, toks) => {
           setStatusText("");
@@ -476,11 +476,12 @@ export function ChatWorkspace({
         conversation_id: conv.id,
         role: "assistant",
         content: finalText,
-        model_name: `${res.model.replace("device:", "")} (Offline Device)`,
+        model_name: `${plan.label} · ${res.model.replace("device:", "").split("-Instruct")[0]}`,
         tokens_generated: res.tokens,
         latency_ms: res.latencyMs,
         metadata: {
           tokens_per_second: res.tokensPerSecond,
+          web_sources: opts?.preFetchedWebSources || [],
           thinking: thinkingBuf.trim() || undefined,
           thinking_ms: thinkingBuf.trim() ? Math.round(performance.now() - thinkStart) : undefined,
         },
@@ -496,7 +497,7 @@ export function ChatWorkspace({
           text:
             err instanceof Error
               ? err.message
-              : "On-device offline model could not start. Try SmolLM2 360M (Phone Fast) in Models.",
+              : "On-device offline model could not start. Select SmolLM2 135M (Instant Phone) in Models.",
         });
       }
     } finally {
@@ -504,6 +505,198 @@ export function ChatWorkspace({
       setStatusText("");
       setStreamingContent("");
       setStreamingThinking("");
+      if (sseAbortRef.current === ctrl) sseAbortRef.current = null;
+    }
+  };
+
+  /**
+   * Smart Live Online Agent Flow (for https://zoonieai.vercel.app on phones & browsers):
+   * 1. Auto-selects the right specialist agent (Coding, Reasoning, Web Research, Writing, Image, Video, Fast Chat).
+   * 2. Uses direct browser -> free AI streaming (user's own IP, bypassing Vercel shared-IP limits!) grounded with live internet search from /api/search.
+   * 3. If free cloud LLM is busy, seamlessly falls back to live internet synthesis OR the phone's fast on-device offline AI!
+   */
+  const runOnlineSmartAgent = async (
+    conv: ConversationItem,
+    content: string,
+    modeToUse: "auto" | "code" | "image" | "video",
+    action: "send" | "regenerate" | "continue"
+  ) => {
+    const plan = routeTaskAutomatically(content, modeToUse, { webEnabled, isOnline: true });
+
+    // Delegate image & video directly to live Vercel endpoint (FLUX / Motion Reel)
+    if (plan.kind === "image" || plan.kind === "video") {
+      await runLiveSSE({
+        type: "send",
+        action,
+        conversation_id: conv.id,
+        content,
+        model: activeModel,
+        mode: plan.kind,
+        web_enabled: webEnabled,
+      });
+      return;
+    }
+
+    sseAbortRef.current?.abort();
+    const ctrl = new AbortController();
+    sseAbortRef.current = ctrl;
+
+    const nowIso = new Date().toISOString();
+    if (action === "send") {
+      const userMsg: ChatMessage = {
+        id: `u_${Date.now()}`,
+        conversation_id: conv.id,
+        role: "user",
+        content,
+        model_name: null,
+        tokens_generated: 0,
+        latency_ms: 0,
+        metadata: { mode: plan.kind },
+        created_at: nowIso,
+        updated_at: nowIso,
+      };
+      appendOfflineMessage(conv.id, userMsg);
+      saveOfflineConversation({ ...conv, title: conv.title === "New chat" ? content.slice(0, 60) : conv.title, updated_at: nowIso });
+      onMessagesChange((prev) => [...prev, userMsg]);
+    }
+
+    setStreaming(true);
+    setStatusText(plan.needsWebSearch ? `${plan.label} · Searching the internet...` : `${plan.label} · Thinking...`);
+    setStreamingContent("");
+    setStreamingThinking("");
+    setStreamingWebSources([]);
+    setLiveTokens(0);
+    setChatError(null);
+
+    let webSources: WebSource[] = [];
+    try {
+      // 1. Live internet search + instant check (greetings/math/live weather) via /api/search
+      if (action === "send") {
+        try {
+          const sr = await apiFetch<{
+            instant: { text: string; model: string; webSources?: WebSource[] } | null;
+            results: WebSource[];
+          }>("/api/search", {
+            method: "POST",
+            body: JSON.stringify({ query: content }),
+          });
+          if (sr.instant) {
+            const aMsg: ChatMessage = {
+              id: `a_${Date.now()}`,
+              conversation_id: conv.id,
+              role: "assistant",
+              content: sr.instant.text,
+              model_name: `${plan.label} · ${sr.instant.model}`,
+              tokens_generated: Math.ceil(sr.instant.text.length / 4),
+              latency_ms: 250,
+              metadata: { web_sources: sr.instant.webSources || [], tokens_per_second: 100 },
+              created_at: new Date().toISOString(),
+              updated_at: new Date().toISOString(),
+            };
+            appendOfflineMessage(conv.id, aMsg);
+            onMessagesChange((prev) => [...prev, aMsg]);
+            setStreaming(false);
+            setStatusText("");
+            return;
+          }
+          if (plan.needsWebSearch && Array.isArray(sr.results)) {
+            webSources = sr.results;
+            setStreamingWebSources(webSources);
+          }
+        } catch {
+          // proceed without search if /api/search fails
+        }
+      }
+
+      // 2. Direct browser -> Online Free LLM streaming (user's own IP, grounded with live internet sources!)
+      setStatusText(webSources.length > 0 ? `${plan.label} · Synthesizing ${webSources.length} web sources...` : `${plan.label} · Answering...`);
+      let sys = plan.systemPrompt;
+      if (webSources.length > 0) {
+        sys +=
+          "\n\nLive Internet Search Results (answer accurately from these fresh results and cite titles naturally):\n" +
+          webSources.map((w, i) => `[${i + 1}] ${w.title}: ${w.snippet} (${w.url})`).join("\n");
+      }
+
+      const llmMsgs: Array<{ role: "system" | "user" | "assistant"; content: string }> = [
+        { role: "system", content: sys },
+        ...messages.slice(-8).map((m) => ({ role: m.role as "user" | "assistant", content: m.content })),
+        { role: "user", content: action === "continue" ? "Continue directly from where you left off." : content },
+      ];
+
+      let streamed = "";
+      const directRes = await tryDirectBrowserOnlineLLM(llmMsgs, {
+        temperature: plan.temperature,
+        maxTokens: plan.maxTokens,
+        signal: ctrl.signal,
+        onToken: (delta, toks) => {
+          setStatusText("");
+          streamed += delta;
+          setStreamingContent(streamed);
+          setLiveTokens(toks);
+        },
+      });
+
+      if (directRes && directRes.content) {
+        const aMsg: ChatMessage = {
+          id: `a_${Date.now()}`,
+          conversation_id: conv.id,
+          role: "assistant",
+          content: directRes.content,
+          model_name: `${plan.label} · Online`,
+          tokens_generated: directRes.tokens,
+          latency_ms: directRes.latencyMs,
+          metadata: { web_sources: webSources, tokens_per_second: directRes.tokensPerSecond },
+          created_at: new Date().toISOString(),
+          updated_at: new Date().toISOString(),
+        };
+        appendOfflineMessage(conv.id, aMsg);
+        onMessagesChange((prev) => [...prev, aMsg]);
+        setStreaming(false);
+        setStatusText("");
+        setStreamingContent("");
+        void onRefreshConversations();
+        return;
+      }
+
+      // 3. If free cloud LLM hit cooldown: if we already have rich web sources, present them cleanly; otherwise seamlessly run fast On-Device AI right on the phone/browser!
+      if (webSources.length > 0 && plan.kind !== "code" && plan.kind !== "writer") {
+        const lead = webSources[0];
+        const extras = webSources.slice(1, 4);
+        let ans = `### ${lead.title}\n${lead.snippet}\n`;
+        if (extras.length > 0) {
+          ans += `\n**More from the web:**\n` + extras.map((h) => `- **[${h.title}](${h.url})** — ${h.snippet}`).join("\n");
+        }
+        const aMsg: ChatMessage = {
+          id: `a_${Date.now()}`,
+          conversation_id: conv.id,
+          role: "assistant",
+          content: ans,
+          model_name: `${plan.label} · Live Web`,
+          tokens_generated: Math.ceil(ans.length / 4),
+          latency_ms: 600,
+          metadata: { web_sources: webSources },
+          created_at: new Date().toISOString(),
+          updated_at: new Date().toISOString(),
+        };
+        appendOfflineMessage(conv.id, aMsg);
+        onMessagesChange((prev) => [...prev, aMsg]);
+        setStreaming(false);
+        setStatusText("");
+        return;
+      }
+
+      // Seamless automatic handoff to fast On-Device Offline AI (~95 MB SmolLM2-135M or cached model) — NEVER returns a dead error!
+      setStreaming(false);
+      await runOnDeviceMobileChat(conv, content, modeToUse, action, {
+        skipUserMessage: true,
+        preFetchedWebSources: webSources,
+      });
+    } catch (err) {
+      if ((err as Error)?.name !== "AbortError") {
+        setStreaming(false);
+        setChatError({ text: err instanceof Error ? err.message : "Could not generate answer." });
+      }
+    } finally {
       if (sseAbortRef.current === ctrl) sseAbortRef.current = null;
     }
   };
@@ -523,7 +716,7 @@ export function ChatWorkspace({
       const conv = conversation || (await onEnsureConversation(content.slice(0, 60)));
       const useOnDevice =
         isDeviceModelId(activeModel) ||
-        (!isLocalBackend() && (typeof navigator !== "undefined" && !navigator.onLine)) ||
+        (!isLocalBackend() && typeof navigator !== "undefined" && !navigator.onLine) ||
         (!isLocalBackend() && !webEnabled);
 
       if (useOnDevice) {
@@ -543,17 +736,7 @@ export function ChatWorkspace({
           })
         );
       } else {
-        void runLiveSSE({
-          type: "send",
-          action: "send",
-          conversation_id: conv.id,
-          content,
-          model: activeModel,
-          mode: modeToUse,
-          web_enabled: webEnabled,
-          file_ids: attachedFiles.map((f) => f.id),
-          image_filenames: extraImageFilenames || [],
-        });
+        void runOnlineSmartAgent(conv, content, modeToUse, "send");
       }
       setAttachedFiles([]);
       if (modeToUse !== "auto") setChatMode("auto");
@@ -589,8 +772,10 @@ export function ChatWorkspace({
       if (isLocalBackend()) {
         const ws = await getSocket();
         ws.send(JSON.stringify({ type: "regenerate", conversation_id: conversation.id, model: activeModel }));
+      } else if (isDeviceModelId(activeModel) || !navigator.onLine || !webEnabled) {
+        void runOnDeviceMobileChat(conversation, lastUser, "auto", "regenerate");
       } else {
-        void runLiveSSE({ action: "regenerate", conversation_id: conversation.id, content: lastUser, model: activeModel, web_enabled: webEnabled });
+        void runOnlineSmartAgent(conversation, lastUser, "auto", "regenerate");
       }
     } catch (err) {
       setChatError({ text: err instanceof Error ? err.message : "Regenerate failed." });
@@ -604,8 +789,10 @@ export function ChatWorkspace({
       if (isLocalBackend()) {
         const ws = await getSocket();
         ws.send(JSON.stringify({ type: "continue", conversation_id: conversation.id, model: activeModel }));
+      } else if (isDeviceModelId(activeModel) || !navigator.onLine || !webEnabled) {
+        void runOnDeviceMobileChat(conversation, "Continue", "auto", "continue");
       } else {
-        void runLiveSSE({ action: "continue", conversation_id: conversation.id, content: "Continue", model: activeModel, web_enabled: webEnabled });
+        void runOnlineSmartAgent(conversation, "Continue", "auto", "continue");
       }
     } catch (err) {
       setChatError({ text: err instanceof Error ? err.message : "Continue failed." });

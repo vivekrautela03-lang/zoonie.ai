@@ -137,6 +137,17 @@ async function handleRequest(req: Request, segments: string[]) {
     return jsonRes({ internet_online: true, runtime: "vercel-live" });
   }
 
+  if (route === "/search" && method === "POST") {
+    const body = await readJson(req);
+    const q = String(body.query || "").trim();
+    const instant = await tryInstantLiveAnswer(q);
+    if (instant) {
+      return jsonRes({ instant, results: instant.webSources || [] });
+    }
+    const results = await searchWebLive(q);
+    return jsonRes({ instant: null, results });
+  }
+
   if (route === "/system/init") {
     return jsonRes({
       ready: true,

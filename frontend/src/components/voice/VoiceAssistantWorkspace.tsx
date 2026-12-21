@@ -30,6 +30,7 @@ import {
 } from "lucide-react";
 import { API_BASE, apiFetch, getStoredToken, isLocalBackend, streamSSE } from "@/lib/api";
 import { MOBILE_OFFLINE_MODELS, getPreferredMobileModelId, isDeviceModelId, streamMobileChat } from "@/lib/mobileLocalAI";
+import { tryDirectBrowserOnlineLLM } from "@/lib/agentRouter";
 import type { InstalledModel, VoiceStatus } from "@/lib/types";
 
 interface VoiceActionResult {
@@ -355,6 +356,38 @@ export function VoiceAssistantWorkspace({
         } catch (err) {
           setOrbState("idle");
           setError(err instanceof Error ? err.message : "Offline voice model failed.");
+          return;
+        }
+      }
+
+      // On live web/mobile (not desktop localhost): use direct browser online LLM for instant spoken answers, with seamless fallback to fast 95MB offline on-device AI!
+      if (!isLocalBackend() && !useOnDeviceVoice && !/\b(time|date|weather)\b/i.test(cleanUtterance)) {
+        const directVoice = await tryDirectBrowserOnlineLLM(
+          [
+            { role: "system", content: "You are ZOONIE Voice Assistant. Reply in 1 to 2 natural, concise spoken sentences without markdown." },
+            ...recentHistory.map((h) => ({ role: h.role as "user" | "assistant", content: h.content })),
+            { role: "user", content: cleanUtterance },
+          ],
+          {
+            temperature: 0.6,
+            maxTokens: 160,
+            onToken: (delta) => {
+              fullReply += delta;
+              setHistory((prev) => prev.map((m) => (m.id === assistantId ? { ...m, text: fullReply } : m)));
+            },
+          }
+        );
+        if (directVoice && directVoice.content) {
+          const cleanOut = directVoice.content.replace(/[*#`_]/g, "").trim();
+          setHistory((prev) => prev.map((m) => (m.id === assistantId ? { ...m, text: cleanOut, spokenText: cleanOut } : m)));
+          if (autoSpeak && cleanOut) {
+            await speakLocally(cleanOut, () => {
+              if (handsFreeRef.current) setTimeout(() => void startVoiceListenRef.current(), 350);
+            });
+          } else {
+            setOrbState("idle");
+            setStatusLabel("Tap the orb or speak a task");
+          }
           return;
         }
       }
