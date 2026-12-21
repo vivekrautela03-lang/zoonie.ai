@@ -1,0 +1,74 @@
+{
+  "version": "1.0.0",
+  "built_at": "2026-12-21T09:28:55.755804+00:00",
+  "core_models": [
+    {
+      "name": "llama3.2:3b",
+      "role": "Fast everyday chat & voice",
+      "size": "2.0 GB"
+    },
+    {
+      "name": "qwen2.5-coder:3b",
+      "role": "Code Studio & multi-file editing",
+      "size": "1.9 GB"
+    },
+    {
+      "name": "qwen3.5:4b",
+      "role": "Deep reasoning & analysis",
+      "size": "3.3 GB"
+    },
+    {
+      "name": "deepseek-r1:1.5b",
+      "role": "Compact step-by-step reasoning",
+      "size": "1.1 GB"
+    },
+    {
+      "name": "moondream:latest",
+      "role": "Offline image & photo reading",
+      "size": "1.7 GB"
+    },
+    {
+      "name": "nomic-embed-text:latest",
+      "role": "Local PDF & document search",
+      "size": "0.3 GB"
+    }
+  ],
+  "packages": [
+    {
+      "id": "windows",
+      "platform": "Windows",
+      "subtitle": "Windows 10 & 11 (64-bit)",
+      "filename": "ZOONIE-1.0.0-Windows-Setup.zip",
+      "size_bytes": 24008,
+      "size_label": "23 KB",
+      "sha256": "bb66ca5cbf52523a575395ddf0eb81b12d6c6415d68f68082de74b2871461215",
+      "version": "1.0.0",
+      "format": "All-in-One Installer",
+      "auto_installs": "App + Ollama + all 6 local models"
+    },
+    {
+      "id": "macos",
+      "platform": "macOS",
+      "subtitle": "Apple Silicon & Intel (macOS 12+)",
+      "filename": "ZOONIE-1.0.0-macOS.zip",
+      "size_bytes": 23843,
+      "size_label": "23 KB",
+      "sha256": "e19b8b782c67650e23f6c27d6e1318831ebc806c371af0069168e59f64f0654f",
+      "version": "1.0.0",
+      "format": "macOS App Bundle",
+      "auto_installs": "App + Ollama + all 6 local models"
+    },
+    {
+      "id": "linux",
+      "platform": "Linux",
+      "subtitle": "Ubuntu, Fedora, Debian, Arch (x64 / ARM64)",
+      "filename": "ZOONIE-1.0.0-Linux.tar.gz",
+      "size_bytes": 21894,
+      "size_label": "21 KB",
+      "sha256": "14400cedcdfb8b3f1d2658d69b97949d40995f81d8cddfb7adc957f0517383de",
+      "version": "1.0.0",
+      "format": "tar.gz Package",
+      "auto_installs": "App + Ollama + all 6 local models"
+    }
+  ]
+}

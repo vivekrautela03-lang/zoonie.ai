@@ -1,0 +1,47 @@
+# Python / Backend
+__pycache__/
+*.py[cod]
+*$py.class
+.venv/
+venv/
+env/
+.pytest_cache/
+*.egg-info/
+
+# Node / Next.js / Electron
+node_modules/
+.next/
+out/
+dist/
+build/
+.turbo/
+npm-debug.log*
+yarn-debug.log*
+pnpm-debug.log*
+
+# Local runtime data, databases, secrets & user files
+.env
+.env.*
+!.env.example
+*.db
+*.sqlite
+*.sqlite3
+*.zbk
+*.log
+
+storage/databases/
+storage/documents/
+storage/backups/
+storage/media/
+storage/screenshots/
+storage/workspaces/
+storage/pc-demo-app/
+storage/models/
+storage/vector_db/
+storage/chroma/
+
+# OS & Editor files
+.DS_Store
+Thumbs.db
+.vscode/
+.idea/
