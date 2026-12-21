@@ -85,6 +85,12 @@ export interface CloudFile {
   updated_at: string;
 }
 
+export interface WebHit {
+  title: string;
+  url: string;
+  snippet: string;
+}
+
 interface CloudStore {
   accounts: Map<string, StoredAccount>;
   conversations: Map<string, CloudConversation>;
@@ -179,151 +185,348 @@ export function extractRequestUser(req: Request): CloudUser | null {
   return null;
 }
 
-export async function searchWebLive(query: string): Promise<Array<{ title: string; url: string; snippet: string }>> {
-  const hits: Array<{ title: string; url: string; snippet: string }> = [];
-  const cleanQ = query.trim();
-  if (!cleanQ) return hits;
+function stripHtml(s: string): string {
+  return s
+    .replace(/<[^>]+>/g, " ")
+    .replace(/&amp;/g, "&")
+    .replace(/&quot;/g, '"')
+    .replace(/&#x27;|&#39;/g, "'")
+    .replace(/&lt;/g, "<")
+    .replace(/&gt;/g, ">")
+    .replace(/\s+/g, " ")
+    .trim();
+}
 
-  try {
-    const ddgRes = await fetch(
-      `https://api.duckduckgo.com/?q=${encodeURIComponent(cleanQ)}&format=json&no_html=1&skip_disambig=1`,
-      { signal: AbortSignal.timeout(4000) }
+function cleanKeywords(query: string): string {
+  return (
+    query
+      .replace(
+        /^(?:what\s+is|what's|who\s+is|who's|where\s+is|when\s+was|tell\s+me\s+about|explain|define|search\s+for|look\s+up|google)\s+/i,
+        ""
+      )
+      .replace(/[?!.,]+$/g, "")
+      .trim() || query.trim()
+  );
+}
+
+/**
+ * Ultra-fast parallel live Internet Search (DuckDuckGo HTML + DuckDuckGo Instant API + Wikipedia)
+ * Runs all sources concurrently with a strict 2.8s cap so mobile online answers feel instant!
+ */
+export async function searchWebLive(query: string): Promise<WebHit[]> {
+  const cleanQ = query.trim();
+  if (!cleanQ || cleanQ.length < 2) return [];
+  const kw = cleanKeywords(cleanQ);
+
+  const ddgInstant = async (): Promise<WebHit[]> => {
+    const out: WebHit[] = [];
+    const r = await fetch(
+      `https://api.duckduckgo.com/?q=${encodeURIComponent(kw)}&format=json&no_html=1&skip_disambig=1`,
+      { signal: AbortSignal.timeout(2500) }
     );
-    if (ddgRes.ok) {
-      const d = await ddgRes.json();
-      if (d?.AbstractText) {
-        hits.push({
-          title: d.Heading || cleanQ,
-          url: d.AbstractURL || `https://duckduckgo.com/?q=${encodeURIComponent(cleanQ)}`,
-          snippet: String(d.AbstractText).slice(0, 320),
+    if (!r.ok) return out;
+    const d = await r.json();
+    if (d?.Answer) {
+      out.push({ title: d.Heading || kw, url: d.AbstractURL || `https://duckduckgo.com/?q=${encodeURIComponent(kw)}`, snippet: String(d.Answer) });
+    }
+    if (d?.AbstractText) {
+      out.push({ title: d.Heading || kw, url: d.AbstractURL || `https://duckduckgo.com/?q=${encodeURIComponent(kw)}`, snippet: String(d.AbstractText).slice(0, 380) });
+    }
+    if (Array.isArray(d?.RelatedTopics)) {
+      for (const item of d.RelatedTopics.slice(0, 3)) {
+        if (item?.Text && item?.FirstURL) {
+          out.push({
+            title: String(item.Text).split(" - ")[0].slice(0, 90),
+            url: String(item.FirstURL),
+            snippet: String(item.Text).slice(0, 260),
+          });
+        }
+      }
+    }
+    return out;
+  };
+
+  const ddgHtml = async (): Promise<WebHit[]> => {
+    const out: WebHit[] = [];
+    const r = await fetch(`https://html.duckduckgo.com/html/?q=${encodeURIComponent(cleanQ)}`, {
+      headers: { "User-Agent": "Mozilla/5.0 (Linux; Android 14) AppleWebKit/537.36 Chrome/130.0.0.0 Mobile Safari/537.36" },
+      signal: AbortSignal.timeout(2800),
+    });
+    if (!r.ok) return out;
+    const html = await r.text();
+    const linkRe = /<a[^>]*class="[^"]*result__a[^"]*"[^>]*href="([^"]+)"[^>]*>([\s\S]*?)<\/a>/gi;
+    const snipRe = /<a[^>]*class="[^"]*result__snippet[^"]*"[^>]*>([\s\S]*?)<\/a>/gi;
+    const links: Array<{ url: string; title: string }> = [];
+    let m: RegExpExecArray | null;
+    while ((m = linkRe.exec(html)) !== null && links.length < 5) {
+      let href = m[1];
+      const uddg = href.match(/uddg=([^&]+)/);
+      if (uddg) {
+        try {
+          href = decodeURIComponent(uddg[1]);
+        } catch {
+          // keep raw
+        }
+      }
+      links.push({ url: href, title: stripHtml(m[2]) });
+    }
+    const snippets: string[] = [];
+    while ((m = snipRe.exec(html)) !== null && snippets.length < 5) {
+      snippets.push(stripHtml(m[1]));
+    }
+    for (let i = 0; i < links.length; i++) {
+      if (links[i].title && links[i].url.startsWith("http")) {
+        out.push({
+          title: links[i].title,
+          url: links[i].url,
+          snippet: snippets[i] || links[i].title,
         });
       }
-      if (Array.isArray(d?.RelatedTopics)) {
-        for (const item of d.RelatedTopics.slice(0, 3)) {
-          if (item?.Text && item?.FirstURL) {
-            hits.push({
-              title: String(item.Text).split(" - ")[0].slice(0, 90),
-              url: String(item.FirstURL),
-              snippet: String(item.Text).slice(0, 260),
-            });
-          }
-        }
+    }
+    return out;
+  };
+
+  const wikiFetch = async (): Promise<WebHit[]> => {
+    const out: WebHit[] = [];
+    const sr = await fetch(
+      `https://en.wikipedia.org/w/api.php?action=opensearch&search=${encodeURIComponent(kw)}&limit=2&format=json`,
+      { signal: AbortSignal.timeout(2500) }
+    );
+    if (!sr.ok) return out;
+    const [, titles, , urls] = (await sr.json()) as [string, string[], string[], string[]];
+    if (!titles?.[0]) return out;
+    const sum = await fetch(
+      `https://en.wikipedia.org/api/rest_v1/page/summary/${encodeURIComponent(titles[0])}`,
+      { signal: AbortSignal.timeout(2500) }
+    );
+    if (sum.ok) {
+      const s = await sum.json();
+      if (s?.extract) {
+        out.push({
+          title: s.title || titles[0],
+          url: urls?.[0] || `https://en.wikipedia.org/wiki/${encodeURIComponent(titles[0])}`,
+          snippet: String(s.extract).slice(0, 420),
+        });
       }
     }
-  } catch {
-    // ignore
-  }
+    return out;
+  };
 
-  if (hits.length < 2) {
+  const settled = await Promise.allSettled([ddgHtml(), ddgInstant(), wikiFetch()]);
+  const merged: WebHit[] = [];
+  const seen = new Set<string>();
+  for (const res of settled) {
+    if (res.status !== "fulfilled") continue;
+    for (const h of res.value) {
+      const key = h.url.toLowerCase();
+      if (!seen.has(key) && h.snippet) {
+        seen.add(key);
+        merged.push(h);
+      }
+    }
+  }
+  return merged.slice(0, 5);
+}
+
+/** Instant zero-latency answer for simple greetings, math, time, or live weather */
+export async function tryInstantLiveAnswer(prompt: string): Promise<{ text: string; model: string; webSources?: WebHit[] } | null> {
+  const low = prompt.trim().toLowerCase().replace(/[?!.]+$/g, "");
+  if (/^(hi|hello|hey|yo|good morning|good afternoon|good evening|namaste|hii+|heyy+)$/.test(low)) {
+    return {
+      text: "Hey! I'm ZOONIE — ready to help with quick web answers, writing, coding, or offline tasks on your device. What's on your mind?",
+      model: "zoonie-instant",
+    };
+  }
+  // Safe simple arithmetic (e.g. "what is 125 * 48")
+  const mathMatch = low.match(/^(?:what is |calculate |solve )?(\d+(?:\.\d+)?)\s*([+\-*/x×])\s*(\d+(?:\.\d+)?)$/);
+  if (mathMatch) {
+    const a = Number(mathMatch[1]);
+    const op = mathMatch[2];
+    const b = Number(mathMatch[3]);
+    let val = 0;
+    if (op === "+") val = a + b;
+    else if (op === "-") val = a - b;
+    else if (op === "*" || op === "x" || op === "×") val = a * b;
+    else if (op === "/" && b !== 0) val = a / b;
+    const formatted = Number.isInteger(val) ? String(val) : val.toFixed(4).replace(/\.?0+$/, "");
+    return { text: `**${a} ${op} ${b} = ${formatted}**`, model: "zoonie-instant" };
+  }
+  // Live weather via Open-Meteo (~250ms)
+  const wxMatch = prompt.trim().match(/\bweather(?:\s+(?:in|for|at|of))?\s+([A-Za-z\s]{2,40})$/i);
+  if (wxMatch) {
+    const city = wxMatch[1].trim();
     try {
-      const wikiSearch = await fetch(
-        `https://en.wikipedia.org/w/api.php?action=opensearch&search=${encodeURIComponent(cleanQ)}&limit=3&format=json`,
-        { signal: AbortSignal.timeout(4000) }
-      );
-      if (wikiSearch.ok) {
-        const [, titles, , urls] = (await wikiSearch.json()) as [string, string[], string[], string[]];
-        if (titles?.[0]) {
-          const sumRes = await fetch(
-            `https://en.wikipedia.org/api/rest_v1/page/summary/${encodeURIComponent(titles[0])}`,
-            { signal: AbortSignal.timeout(4000) }
-          );
-          if (sumRes.ok) {
-            const s = await sumRes.json();
-            if (s?.extract) {
-              hits.push({
-                title: s.title || titles[0],
-                url: urls?.[0] || `https://en.wikipedia.org/wiki/${encodeURIComponent(titles[0])}`,
-                snippet: String(s.extract).slice(0, 320),
-              });
-            }
-          }
-        }
+      const geo = await (
+        await fetch(`https://geocoding-api.open-meteo.com/v1/search?name=${encodeURIComponent(city)}&count=1&format=json`, {
+          signal: AbortSignal.timeout(3000),
+        })
+      ).json();
+      const loc = geo?.results?.[0];
+      if (loc) {
+        const fc = await (
+          await fetch(
+            `https://api.open-meteo.com/v1/forecast?latitude=${loc.latitude}&longitude=${loc.longitude}&current=temperature_2m,apparent_temperature,relative_humidity_2m,wind_speed_10m`,
+            { signal: AbortSignal.timeout(3000) }
+          )
+        ).json();
+        const cur = fc?.current || {};
+        const place = [loc.name, loc.country].filter(Boolean).join(", ");
+        return {
+          text: `### Live Weather — ${place}\n- **Temperature:** ${cur.temperature_2m}°C (feels like ${cur.apparent_temperature}°C)\n- **Humidity:** ${cur.relative_humidity_2m}%\n- **Wind:** ${cur.wind_speed_10m} km/h`,
+          model: "zoonie-live:weather",
+          webSources: [{ title: `Open-Meteo Live Weather (${place})`, url: "https://open-meteo.com", snippet: `${cur.temperature_2m}°C, humidity ${cur.relative_humidity_2m}%, wind ${cur.wind_speed_10m} km/h` }],
+        };
       }
     } catch {
-      // ignore
+      // fall through
     }
   }
+  return null;
+}
 
-  return hits.slice(0, 4);
+/**
+ * Fast Streaming Live Completion:
+ * - True real-time SSE streaming from Groq/OpenAI (if key set) or Pollinations (`openai-fast`)
+ * - Strict 6.5s TTFT timeout so mobile users NEVER wait 20+ seconds
+ * - Instant clean Internet Answer synthesis from DuckDuckGo + Wikipedia whenever free LLM is busy!
+ */
+export async function streamLiveCompletion(
+  messages: Array<{ role: string; content: string }>,
+  options: {
+    temperature?: number;
+    maxTokens?: number;
+    webHits?: WebHit[];
+    onToken: (delta: string) => void;
+  }
+): Promise<{ text: string; model: string }> {
+  const temp = options.temperature ?? 0.6;
+  const maxTokens = options.maxTokens ?? 900;
+
+  const streamOpenAICompatible = async (
+    endpoint: string,
+    modelName: string,
+    displayModel: string,
+    apiKey?: string,
+    timeoutMs = 7000
+  ): Promise<{ text: string; model: string } | null> => {
+    try {
+      const headers: Record<string, string> = { "Content-Type": "application/json" };
+      if (apiKey) headers.Authorization = `Bearer ${apiKey}`;
+
+      const res = await fetch(endpoint, {
+        method: "POST",
+        headers,
+        body: JSON.stringify({
+          model: modelName,
+          messages,
+          temperature: temp,
+          max_tokens: maxTokens,
+          stream: true,
+        }),
+        signal: AbortSignal.timeout(timeoutMs),
+      });
+
+      if (!res.ok || !res.body) return null;
+      const reader = res.body.getReader();
+      const dec = new TextDecoder();
+      let buf = "";
+      let full = "";
+
+      while (true) {
+        const { done, value } = await reader.read();
+        if (done) break;
+        buf += dec.decode(value, { stream: true });
+        const lines = buf.split("\n");
+        buf = lines.pop() || "";
+        for (const line of lines) {
+          const trimmed = line.trim();
+          if (!trimmed.startsWith("data:")) continue;
+          const payload = trimmed.slice(5).trim();
+          if (!payload || payload === "[DONE]") continue;
+          try {
+            const parsed = JSON.parse(payload);
+            const delta = parsed?.choices?.[0]?.delta?.content || "";
+            if (delta) {
+              if (full.length === 0 && delta.includes("Free limit reached")) return null;
+              full += delta;
+              options.onToken(delta);
+            }
+          } catch {
+            // ignore partial SSE chunk
+          }
+        }
+      }
+      if (full.trim() && !full.includes("Free limit reached")) {
+        return { text: full.trim(), model: displayModel };
+      }
+      return null;
+    } catch {
+      return null;
+    }
+  };
+
+  // 1. Optional ultra-fast Groq / OpenAI provider if env key configured
+  if (process.env.GROQ_API_KEY) {
+    const r = await streamOpenAICompatible(
+      "https://api.groq.com/openai/v1/chat/completions",
+      "llama-3.3-70b-versatile",
+      "llama-3.3-70b (Groq)",
+      process.env.GROQ_API_KEY,
+      15000
+    );
+    if (r) return r;
+  }
+  if (process.env.OPENAI_API_KEY) {
+    const r = await streamOpenAICompatible(
+      "https://api.openai.com/v1/chat/completions",
+      "gpt-4o-mini",
+      "gpt-4o-mini",
+      process.env.OPENAI_API_KEY,
+      15000
+    );
+    if (r) return r;
+  }
+
+  // 2. Free zero-key streaming LLM (Pollinations openai-fast, fast 6.5s timeout!)
+  const freeRes = await streamOpenAICompatible(
+    "https://text.pollinations.ai/openai",
+    "openai-fast",
+    "zoonie-live:fast",
+    undefined,
+    6500
+  );
+  if (freeRes) return freeRes;
+
+  // 3. Instant Internet Answer fallback (using already-fetched or freshly fetched live web hits — NEVER dead!)
+  const lastUser = [...messages].reverse().find((m) => m.role === "user")?.content || "";
+  const hits = options.webHits && options.webHits.length > 0 ? options.webHits : await searchWebLive(lastUser);
+
+  if (hits.length > 0) {
+    const lead = hits[0];
+    const extras = hits.slice(1, 4);
+    let answer = `### ${lead.title}\n${lead.snippet}\n`;
+    if (extras.length > 0) {
+      answer += `\n**More from the web:**\n` + extras.map((h) => `- **[${h.title}](${h.url})** — ${h.snippet}`).join("\n");
+    } else {
+      answer += `\nSource: [${lead.title}](${lead.url})`;
+    }
+    const chunks = answer.match(/[\s\S]{1,32}/g) || [answer];
+    for (const c of chunks) options.onToken(c);
+    return { text: answer, model: "zoonie-live:web" };
+  }
+
+  const fallback =
+    "I'm online and ready — try switching to **SmolLM2 360M (Phone Fast)** in the Model Picker for instant unlimited on-device answers right on your phone, or ask a web question to search live internet results.";
+  options.onToken(fallback);
+  return { text: fallback, model: "zoonie-live" };
 }
 
 export async function generateLiveCompletion(
   messages: Array<{ role: string; content: string }>,
-  options?: { temperature?: number; maxTokens?: number }
+  options?: { temperature?: number; maxTokens?: number; webHits?: WebHit[] }
 ): Promise<{ text: string; model: string }> {
-  const temp = options?.temperature ?? 0.65;
-  const maxTokens = options?.maxTokens ?? 1200;
-
-  // 1. Optional Groq / OpenAI / OpenRouter / Gemini key if configured in Vercel env
-  const groqKey = process.env.GROQ_API_KEY;
-  if (groqKey) {
-    const r = await fetch("https://api.groq.com/openai/v1/chat/completions", {
-      method: "POST",
-      headers: { "Content-Type": "application/json", Authorization: `Bearer ${groqKey}` },
-      body: JSON.stringify({ model: "llama-3.3-70b-versatile", messages, temperature: temp, max_tokens: maxTokens }),
-      signal: AbortSignal.timeout(25000),
-    });
-    if (r.ok) {
-      const data = await r.json();
-      const text = data?.choices?.[0]?.message?.content?.trim();
-      if (text) return { text, model: "llama-3.3-70b (Groq)" };
-    }
-  }
-
-  const openaiKey = process.env.OPENAI_API_KEY;
-  if (openaiKey) {
-    const r = await fetch("https://api.openai.com/v1/chat/completions", {
-      method: "POST",
-      headers: { "Content-Type": "application/json", Authorization: `Bearer ${openaiKey}` },
-      body: JSON.stringify({ model: "gpt-4o-mini", messages, temperature: temp, max_tokens: maxTokens }),
-      signal: AbortSignal.timeout(25000),
-    });
-    if (r.ok) {
-      const data = await r.json();
-      const text = data?.choices?.[0]?.message?.content?.trim();
-      if (text) return { text, model: "gpt-4o-mini" };
-    }
-  }
-
-  // 2. Free zero-key Pollinations live text API (model: openai-fast)
-  try {
-    const r = await fetch("https://text.pollinations.ai/openai", {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({
-        model: "openai-fast",
-        messages,
-        temperature: temp,
-        max_tokens: maxTokens,
-      }),
-      signal: AbortSignal.timeout(22000),
-    });
-    if (r.ok) {
-      const data = await r.json();
-      const text = data?.choices?.[0]?.message?.content?.trim();
-      if (text && !text.includes("Free limit reached")) {
-        return { text, model: "zoonie-live:fast" };
-      }
-    }
-  } catch {
-    // fall through to live web synthesis
-  }
-
-  // 3. Resilient live web knowledge fallback (never crashes or returns a backend error)
-  const lastUser = [...messages].reverse().find((m) => m.role === "user")?.content || "";
-  const hits = await searchWebLive(lastUser);
-  if (hits.length > 0) {
-    const body = hits
-      .map((h) => `### ${h.title}\n${h.snippet}\n[Source](${h.url})`)
-      .join("\n\n");
-    return {
-      text: `${body}\n\n*Tip: For unlimited high-speed offline AI responses on your own GPU, [download the ZOONIE Desktop App](/download).*`,
-      model: "zoonie-live:web",
-    };
-  }
-
-  return {
-    text: "ZOONIE Live Cloud is online! Our free anonymous cloud tier is briefly busy right now — try again in a few seconds, or [download the ZOONIE Desktop App](/download) for unlimited, instant offline responses powered by your local GPU.",
-    model: "zoonie-live",
-  };
+  return streamLiveCompletion(messages, {
+    ...options,
+    onToken: () => {},
+  });
 }

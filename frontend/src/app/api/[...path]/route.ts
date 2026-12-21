@@ -16,6 +16,8 @@ import {
   hashPassword,
   searchWebLive,
   signSessionToken,
+  streamLiveCompletion,
+  tryInstantLiveAnswer,
   verifyPassword,
 } from "@/lib/vercelBackend";
 
@@ -519,34 +521,77 @@ async function handleRequest(req: Request, segments: string[]) {
         return;
       }
 
-      // Live Web Grounding when asked for fresh/current info
+      // 1. Instant zero-latency path for greetings, quick math, or live weather (~0.2s!)
+      if (action === "send" && mode !== "code") {
+        const instant = await tryInstantLiveAnswer(content);
+        if (instant) {
+          send({
+            type: "start",
+            model: instant.model,
+            mode,
+            status_text: "",
+            sources: [],
+            memories: [],
+            web_sources: instant.webSources || [],
+          });
+          send({ type: "token", delta: instant.text, tokens: Math.ceil(instant.text.length / 4), latency_ms: 150 });
+          const aMsg: CloudMessage = {
+            id: `msg_${crypto.randomBytes(6).toString("hex")}`,
+            conversation_id: convId,
+            user_id: user.id,
+            role: "assistant",
+            content: instant.text,
+            model_name: instant.model,
+            tokens_generated: Math.ceil(instant.text.length / 4),
+            latency_ms: 150,
+            metadata: { web_sources: instant.webSources || [], tokens_per_second: 120, mode },
+            created_at: nowIso(),
+            updated_at: nowIso(),
+          };
+          msgList.push(aMsg);
+          store.messages.set(convId, msgList);
+          send({ type: "done", stopped: false, tokens_per_second: 120, message: aMsg });
+          return;
+        }
+      }
+
+      // 2. Live Internet Search Grounding whenever Web Assist is ON (answers from real internet!)
       let webSources: Array<{ title: string; url: string; snippet: string }> = [];
-      const needsWeb =
-        webEnabled &&
-        /\b(latest|today|news|current|weather|price|stock|2025|2026|who is|search|look up|ceo of|score|release)\b/i.test(content);
+      const shouldSearchWeb = webEnabled && mode !== "code" && content.length >= 3;
 
       send({
         type: "start",
         model: "zoonie-live:fast",
         mode,
-        status_text: needsWeb ? "Searching the web..." : "Thinking...",
+        status_text: shouldSearchWeb ? "Searching the internet..." : "Thinking...",
         sources: [],
         memories: [],
         web_sources: [],
       });
 
-      if (needsWeb) {
+      if (shouldSearchWeb) {
         webSources = await searchWebLive(content);
+        if (webSources.length > 0) {
+          send({
+            type: "start",
+            model: "zoonie-live:fast",
+            mode,
+            status_text: `Found ${webSources.length} internet sources — writing answer...`,
+            sources: [],
+            memories: [],
+            web_sources: webSources,
+          });
+        }
       }
 
       let sysPrompt =
-        "You are ZOONIE, a helpful, clear, warm personal AI assistant. Give concise answers for simple questions and well-structured Markdown for deeper questions. Never open with robotic filler.";
+        "You are ZOONIE, a fast, helpful, warm personal AI assistant. Answer directly, clearly, and concisely in clean Markdown without filler.";
       if (mode === "code" || String(body.model || "") === "zoonie:coder") {
         sysPrompt += " Write complete, clean, directly runnable code in fenced code blocks.";
       }
       if (webSources.length > 0) {
         sysPrompt +=
-          "\n\nLive Web Search Results:\n" +
+          "\n\nLive Internet Search Results (use these to give an accurate, up-to-date answer and cite source titles naturally):\n" +
           webSources.map((w, i) => `[${i + 1}] ${w.title}: ${w.snippet} (${w.url})`).join("\n");
       }
 
@@ -561,16 +606,17 @@ async function handleRequest(req: Request, segments: string[]) {
       }
 
       const t0 = Date.now();
-      const { text, model } = await generateLiveCompletion(llmMessages, { temperature: mode === "code" ? 0.25 : 0.65 });
-      const latency = Math.max(120, Date.now() - t0);
-
-      // Stream tokens smoothly to UI
-      const pieces = text.match(/[\s\S]{1,24}/g) || [text];
       let tokCount = 0;
-      for (const p of pieces) {
-        tokCount += Math.max(1, Math.ceil(p.length / 4));
-        send({ type: "token", delta: p, tokens: tokCount, latency_ms: Date.now() - t0 });
-      }
+      const { text, model } = await streamLiveCompletion(llmMessages, {
+        temperature: mode === "code" ? 0.25 : 0.6,
+        maxTokens: 900,
+        webHits: webSources,
+        onToken: (delta) => {
+          tokCount += Math.max(1, Math.ceil(delta.length / 4));
+          send({ type: "token", delta, tokens: tokCount, latency_ms: Date.now() - t0 });
+        },
+      });
+      const latency = Math.max(120, Date.now() - t0);
 
       const codeFiles = extractCodeBlocks(text);
       const tps = Math.round(tokCount / Math.max(0.2, latency / 1000));

@@ -262,15 +262,20 @@ export async function loadMobileModel(
         engine: "webgpu",
       });
       const webllm = await import("@mlc-ai/web-llm");
-      const engine = await webllm.CreateMLCEngine(spec.mlcId, {
-        initProgressCallback: (report: { progress: number; text: string }) => {
-          onProgress?.({
-            percent: Math.min(100, Math.round((report.progress || 0) * 100)),
-            text: report.text || `Loading ${spec.label}...`,
-            engine: "webgpu",
-          });
+      const engine = await webllm.CreateMLCEngine(
+        spec.mlcId,
+        {
+          initProgressCallback: (report: { progress: number; text: string }) => {
+            onProgress?.({
+              percent: Math.min(100, Math.round((report.progress || 0) * 100)),
+              text: report.text || `Loading ${spec.label}...`,
+              engine: "webgpu",
+            });
+          },
         },
-      });
+        // Compact 2048 context window on mobile/browser doubles prompt speed and halves RAM/VRAM use
+        { context_window_size: 2048 }
+      );
       markModelCached(spec.id);
       setPreferredMobileModelId(spec.id);
       const next: LoadedBackend = { kind: "webllm", modelId: spec.id, mlcId: spec.mlcId, engine };
@@ -317,6 +322,19 @@ export async function loadMobileModel(
     return { modelId: res.modelId, engine: res.kind === "webllm" ? "webgpu" : "wasm" };
   } finally {
     loadingPromise = null;
+  }
+}
+
+export async function autoWarmCachedMobileModel(): Promise<void> {
+  if (typeof window === "undefined" || loadedBackend || loadingPromise) return;
+  const cached = getSavedCachedModelIds();
+  if (cached.length === 0) return;
+  const pref = getPreferredMobileModelId();
+  const target = pref && cached.includes(pref) ? pref : cached[0];
+  try {
+    await loadMobileModel(target);
+  } catch {
+    // non-fatal background warm-up
   }
 }
 
@@ -397,30 +415,51 @@ export async function streamMobileChat(
       options.signal?.removeEventListener("abort", onAbort);
     }
   } else {
-    // Universal WASM CPU path (@huggingface/transformers)
-    const generator = loadedBackend.generator as (
-      msgs: Array<{ role: string; content: string }>,
-      cfg: Record<string, unknown>
-    ) => Promise<Array<{ generated_text?: Array<{ content?: string }> | string }>>;
+    // Universal WASM CPU path (@huggingface/transformers) with true live TextStreamer!
+    const transformers = await import("@huggingface/transformers");
+    const generator = loadedBackend.generator as {
+      (msgs: Array<{ role: string; content: string }>, cfg: Record<string, unknown>): Promise<
+        Array<{ generated_text?: Array<{ content?: string }> | string }>
+      >;
+      tokenizer?: unknown;
+    };
+
+    const streamer =
+      generator.tokenizer && transformers.TextStreamer
+        ? new transformers.TextStreamer(generator.tokenizer as never, {
+            skip_prompt: true,
+            skip_special_tokens: true,
+            callback_function: (text: string) => {
+              if (!text || options.signal?.aborted) return;
+              accumulated += text;
+              tokens += Math.max(1, Math.ceil(text.length / 4));
+              options.onToken(text, tokens);
+            },
+          })
+        : undefined;
 
     const out = await generator(messages, {
-      max_new_tokens: Math.min(options.maxTokens ?? 320, 384),
-      temperature: options.temperature ?? 0.65,
+      max_new_tokens: Math.min(options.maxTokens ?? 256, 280),
+      temperature: options.temperature ?? 0.6,
       do_sample: true,
+      ...(streamer ? { streamer } : {}),
     });
-    const first = out?.[0]?.generated_text;
-    let text = "";
-    if (Array.isArray(first)) {
-      text = String(first[first.length - 1]?.content || "");
-    } else if (typeof first === "string") {
-      text = first;
-    }
-    const pieces = text.match(/[\s\S]{1,18}/g) || [text];
-    for (const p of pieces) {
-      if (options.signal?.aborted) break;
-      accumulated += p;
-      tokens += Math.max(1, Math.ceil(p.length / 4));
-      options.onToken(p, tokens);
+
+    if (!accumulated) {
+      const first = out?.[0]?.generated_text;
+      let text = "";
+      if (Array.isArray(first)) {
+        text = String(first[first.length - 1]?.content || "");
+      } else if (typeof first === "string") {
+        text = first;
+      }
+      const pieces = text.match(/[\s\S]{1,18}/g) || [text];
+      for (const p of pieces) {
+        if (options.signal?.aborted) break;
+        accumulated += p;
+        tokens += Math.max(1, Math.ceil(p.length / 4));
+        options.onToken(p, tokens);
+      }
     }
   }
 

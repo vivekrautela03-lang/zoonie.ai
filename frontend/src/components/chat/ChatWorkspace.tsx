@@ -38,6 +38,7 @@ import { ModelPicker } from "./ModelPicker";
 import { apiFetch, buildChatWsUrl, isLocalBackend, streamSSE } from "@/lib/api";
 import {
   MOBILE_OFFLINE_MODELS,
+  autoWarmCachedMobileModel,
   generateOfflineSvgDataUrl,
   getPreferredMobileModelId,
   isDeviceModelId,
@@ -198,6 +199,10 @@ export function ChatWorkspace({
         .catch(() => setInternetOnline(false));
     };
     checkNet();
+    // Silently warm up any cached on-device mobile model in the background so offline replies start instantly!
+    if (!isLocalBackend()) {
+      void autoWarmCachedMobileModel();
+    }
     const timer = setInterval(checkNet, 30000);
     return () => clearInterval(timer);
   }, []);
@@ -410,7 +415,7 @@ export function ChatWorkspace({
               ? "You are ZOONIE running 100% offline on the user's device. Write clean, complete, runnable code in fenced code blocks."
               : "You are ZOONIE, a helpful, clear, warm personal AI assistant running 100% offline on the user's device. Be direct, natural, and concise.",
         },
-        ...messages.slice(-8).map((m) => ({ role: m.role as "user" | "assistant", content: m.content })),
+        ...messages.slice(-6).map((m) => ({ role: m.role as "user" | "assistant", content: m.content })),
       ];
       if (action === "continue") {
         historyMsgs.push({ role: "user", content: "Continue directly from where you left off." });
@@ -420,8 +425,8 @@ export function ChatWorkspace({
 
       const res = await streamMobileChat(historyMsgs, {
         modelId: chosenDeviceModel,
-        temperature: modeToUse === "code" ? 0.25 : 0.65,
-        maxTokens: 768,
+        temperature: modeToUse === "code" ? 0.25 : 0.6,
+        maxTokens: 384,
         signal: ctrl.signal,
         onLoadProgress: (info) => {
           setStatusText(`${info.text} (${info.percent}%)`);
