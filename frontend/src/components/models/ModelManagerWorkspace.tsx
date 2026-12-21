@@ -1,6 +1,6 @@
 "use client";
 
-import React, { useState } from "react";
+import React, { useEffect, useState } from "react";
 import {
   AlertTriangle,
   Check,
@@ -11,9 +11,18 @@ import {
   RefreshCw,
   Save,
   Sliders,
+  Smartphone,
   Trash2,
 } from "lucide-react";
 import { apiFetch, streamSSE } from "@/lib/api";
+import {
+  MOBILE_OFFLINE_MODELS,
+  checkWebGPUSupport,
+  deleteMobileModelCache,
+  detectCachedMobileModels,
+  getLoadedMobileModel,
+  loadMobileModel,
+} from "@/lib/mobileLocalAI";
 import type { CatalogModel, InstalledModel, ModelPreferences } from "@/lib/types";
 
 interface ModelManagerProps {
@@ -49,6 +58,46 @@ export function ModelManagerWorkspace({
   const [prefs, setPrefs] = useState<ModelPreferences>(preferences);
   const [savingPrefs, setSavingPrefs] = useState(false);
   const [savedToast, setSavedToast] = useState(false);
+
+  // On-Device Mobile & Browser Offline AI state (WebGPU + CPU WASM)
+  const [gpuInfo, setGpuInfo] = useState<{ supported: boolean; adapterName?: string }>({ supported: false });
+  const [cachedMobileIds, setCachedMobileIds] = useState<string[]>([]);
+  const [loadingMobileId, setLoadingMobileId] = useState<string | null>(null);
+  const [mobileProgress, setMobileProgress] = useState<{ percent: number; text: string }>({ percent: 0, text: "" });
+  const [activeLoadedMobile, setActiveLoadedMobile] = useState<string | null>(null);
+
+  useEffect(() => {
+    void checkWebGPUSupport().then(setGpuInfo);
+    void detectCachedMobileModels().then(setCachedMobileIds);
+    const loaded = getLoadedMobileModel();
+    if (loaded) setActiveLoadedMobile(loaded.modelId);
+  }, []);
+
+  const handleLoadMobileModel = async (id: string) => {
+    if (loadingMobileId) return;
+    setLoadingMobileId(id);
+    setMobileProgress({ percent: 2, text: "Preparing on-device cache..." });
+    setError("");
+    try {
+      const res = await loadMobileModel(id, (info) => {
+        setMobileProgress({ percent: info.percent, text: info.text });
+      });
+      setActiveLoadedMobile(res.modelId);
+      const updated = await detectCachedMobileModels();
+      setCachedMobileIds(updated);
+      onUseInChat?.(res.modelId);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Could not load on-device model.");
+    } finally {
+      setLoadingMobileId(null);
+    }
+  };
+
+  const handleDeleteMobileModel = async (id: string) => {
+    await deleteMobileModelCache(id);
+    setCachedMobileIds((prev) => prev.filter((x) => x !== id));
+    if (activeLoadedMobile === id) setActiveLoadedMobile(null);
+  };
 
   const handlePull = async (name: string) => {
     const target = name.trim();
@@ -175,6 +224,116 @@ export function ModelManagerWorkspace({
             <p className="text-[11px] text-[#5a5f6d] dark:text-[#a1a7b5]">{pullStatus}</p>
           </div>
         )}
+
+        {/* On-Device Phone & Browser Offline Models (WebGPU + Universal WASM CPU — 100% Free & Offline!) */}
+        <section className="rounded-2xl border border-emerald-500/25 bg-white dark:bg-[#1b1d23] p-5 space-y-4">
+          <div className="flex flex-wrap items-center justify-between gap-3">
+            <div>
+              <div className="flex items-center gap-2">
+                <Smartphone className="h-4 w-4 text-emerald-600 dark:text-emerald-400" />
+                <h2 className="text-sm font-semibold">
+                  On-Device Phone &amp; Browser Models (100% Offline &amp; Free)
+                </h2>
+              </div>
+              <p className="mt-1 text-xs text-[#5a5f6d] dark:text-[#a1a7b5]">
+                Downloads once directly into your phone or browser cache — runs offline even in Airplane Mode with zero server or API keys.
+              </p>
+            </div>
+            <span className="inline-flex items-center gap-1.5 rounded-full border border-emerald-500/30 bg-emerald-500/10 px-3 py-1 text-[11px] font-medium text-emerald-700 dark:text-emerald-300">
+              <span className="h-1.5 w-1.5 rounded-full bg-emerald-500" />
+              {gpuInfo.supported
+                ? `WebGPU Ready (${gpuInfo.adapterName || "Device GPU"})`
+                : "Universal CPU WebAssembly Mode"}
+            </span>
+          </div>
+
+          {loadingMobileId && (
+            <div className="rounded-xl border border-emerald-500/30 bg-emerald-500/8 p-3.5 space-y-2">
+              <div className="flex items-center justify-between text-xs font-semibold text-emerald-700 dark:text-emerald-300">
+                <span className="flex items-center gap-2">
+                  <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                  Caching on device...
+                </span>
+                <span>{mobileProgress.percent}%</span>
+              </div>
+              <div className="h-2 w-full overflow-hidden rounded-full bg-black/10 dark:bg-white/10">
+                <div
+                  className="h-full rounded-full bg-emerald-500 transition-all duration-300"
+                  style={{ width: `${Math.max(4, mobileProgress.percent)}%` }}
+                />
+              </div>
+              <p className="text-[11px] text-[#5a5f6d] dark:text-[#a1a7b5]">{mobileProgress.text}</p>
+            </div>
+          )}
+
+          <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-3">
+            {MOBILE_OFFLINE_MODELS.map((m) => {
+              const isCached = cachedMobileIds.includes(m.id);
+              const isLoaded = activeLoadedMobile === m.id;
+              return (
+                <div
+                  key={m.id}
+                  className={`rounded-xl border p-3.5 flex flex-col justify-between gap-3 ${
+                    isLoaded
+                      ? "border-emerald-500 bg-emerald-500/5"
+                      : "border-[#e5e7eb] dark:border-white/10 bg-[#fafafb] dark:bg-[#141519]"
+                  }`}
+                >
+                  <div>
+                    <div className="flex items-start justify-between gap-2">
+                      <div>
+                        <p className="text-xs font-semibold">{m.label}</p>
+                        <p className="mt-0.5 text-[10.5px] text-[#8b91a0]">
+                          {m.category} · {m.sizeLabel} · ~{m.ramGb}GB RAM
+                        </p>
+                      </div>
+                      {isCached && (
+                        <button
+                          type="button"
+                          onClick={() => void handleDeleteMobileModel(m.id)}
+                          title="Clear cached weights from device"
+                          className="rounded-md p-1 text-[#8b91a0] hover:text-red-500 cursor-pointer"
+                        >
+                          <Trash2 className="h-3.5 w-3.5" />
+                        </button>
+                      )}
+                    </div>
+                    <p className="mt-2 text-[11px] text-[#5a5f6d] dark:text-[#a1a7b5] leading-relaxed">
+                      {m.description}
+                    </p>
+                  </div>
+
+                  <div className="flex items-center gap-2">
+                    <button
+                      type="button"
+                      disabled={Boolean(loadingMobileId)}
+                      onClick={() => void handleLoadMobileModel(m.id)}
+                      className={`flex-1 inline-flex items-center justify-center gap-1.5 rounded-lg px-3 py-1.5 text-[11px] font-semibold transition cursor-pointer disabled:opacity-40 ${
+                        isLoaded
+                          ? "bg-emerald-600 text-white"
+                          : isCached
+                            ? "bg-[#111217] dark:bg-white text-white dark:text-[#111217]"
+                            : "border border-[#d1d5db] dark:border-white/15 bg-white dark:bg-[#1b1d23] hover:border-[#5b5ce6]"
+                      }`}
+                    >
+                      {isLoaded ? (
+                        <>
+                          <Check className="h-3 w-3" /> Loaded · Use in Chat
+                        </>
+                      ) : isCached ? (
+                        <>Offline Ready · Open</>
+                      ) : (
+                        <>
+                          <Download className="h-3 w-3" /> Download Offline
+                        </>
+                      )}
+                    </button>
+                  </div>
+                </div>
+              );
+            })}
+          </div>
+        </section>
 
         {/* Installed Models (Dynamically Discovered) */}
         <section className="space-y-3">

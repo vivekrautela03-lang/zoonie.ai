@@ -28,7 +28,8 @@ import {
   VolumeX,
   X,
 } from "lucide-react";
-import { API_BASE, apiFetch, getStoredToken, streamSSE } from "@/lib/api";
+import { API_BASE, apiFetch, getStoredToken, isLocalBackend, streamSSE } from "@/lib/api";
+import { MOBILE_OFFLINE_MODELS, getPreferredMobileModelId, isDeviceModelId, streamMobileChat } from "@/lib/mobileLocalAI";
 import type { InstalledModel, VoiceStatus } from "@/lib/types";
 
 interface VoiceActionResult {
@@ -313,6 +314,50 @@ export function VoiceAssistantWorkspace({
       let fullReply = "";
       let spokenText = "";
       const collectedActions: VoiceActionResult[] = [];
+
+      const useOnDeviceVoice =
+        isDeviceModelId(activeModel) ||
+        (!isLocalBackend() && typeof navigator !== "undefined" && !navigator.onLine);
+
+      if (useOnDeviceVoice) {
+        const chosenDev = isDeviceModelId(activeModel)
+          ? activeModel
+          : getPreferredMobileModelId() || MOBILE_OFFLINE_MODELS[0].id;
+        try {
+          const res = await streamMobileChat(
+            [
+              { role: "system", content: "You are ZOONIE Voice running offline on the user's phone. Reply in 1-2 short natural spoken sentences." },
+              ...recentHistory.map((h) => ({ role: h.role as "user" | "assistant", content: h.content })),
+              { role: "user", content: cleanUtterance },
+            ],
+            {
+              modelId: chosenDev,
+              temperature: 0.65,
+              maxTokens: 160,
+              onLoadProgress: (info) => setStatusLabel(`${info.text} (${info.percent}%)`),
+              onToken: (delta) => {
+                fullReply += delta;
+                setHistory((prev) => prev.map((m) => (m.id === assistantId ? { ...m, text: fullReply } : m)));
+              },
+            }
+          );
+          const cleanOut = (fullReply || res.content).replace(/[*#`_]/g, "").trim();
+          setHistory((prev) => prev.map((m) => (m.id === assistantId ? { ...m, text: cleanOut, spokenText: cleanOut } : m)));
+          if (autoSpeak && cleanOut) {
+            await speakLocally(cleanOut, () => {
+              if (handsFreeRef.current) setTimeout(() => void startVoiceListenRef.current(), 350);
+            });
+          } else {
+            setOrbState("idle");
+            setStatusLabel("Tap the orb or speak a task");
+          }
+          return;
+        } catch (err) {
+          setOrbState("idle");
+          setError(err instanceof Error ? err.message : "Offline voice model failed.");
+          return;
+        }
+      }
 
       try {
         await streamSSE(

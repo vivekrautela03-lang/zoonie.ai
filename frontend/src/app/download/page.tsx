@@ -798,8 +798,8 @@ export default function DownloadWebsitePage() {
                     iOS 15+ · Standalone Home Screen App
                   </p>
                   <p className="mt-3 text-xs leading-relaxed text-[#5e5c56] dark:text-[#a6a49d]">
-                    Installs cleanly through Safari with its own icon and full-screen view — no App
-                    Store account needed.
+                    Installs cleanly through Safari with its own icon and runs free offline models
+                    directly on your iPhone (WebGPU &amp; CPU fallback) — even in Airplane Mode.
                   </p>
                 </div>
                 <button
@@ -822,8 +822,8 @@ export default function DownloadWebsitePage() {
                     Android 10+ · Chrome, Edge &amp; Brave
                   </p>
                   <p className="mt-3 text-xs leading-relaxed text-[#5e5c56] dark:text-[#a6a49d]">
-                    One-tap standalone install directly from your browser with offline app shell and
-                    home screen shortcuts.
+                    One-tap standalone install with free on-device Llama, Qwen, DeepSeek &amp;
+                    SmolLM2 models cached right on your phone for 100% offline chat &amp; voice.
                   </p>
                 </div>
                 <button

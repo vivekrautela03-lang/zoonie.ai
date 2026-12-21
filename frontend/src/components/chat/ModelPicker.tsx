@@ -11,9 +11,11 @@ import {
   Image as ImageIcon,
   PenTool,
   Search,
+  Smartphone,
   Sparkles,
   Zap,
 } from "lucide-react";
+import { MOBILE_OFFLINE_MODELS, findMobileModelSpec, getSavedCachedModelIds } from "@/lib/mobileLocalAI";
 import type { CatalogModel, InstalledModel, ReadyProfile } from "@/lib/types";
 
 interface ModelPickerProps {
@@ -86,8 +88,23 @@ export function ModelPicker({
   );
 
   const activeProfile = profiles.find((p) => p.id === activeModel);
-  const displayLabel = activeProfile ? activeProfile.name : activeModel || "ZOONIE Auto";
-  const isInstantReady = Boolean(activeProfile) || installedNames.has(activeModel);
+  const activeDeviceSpec = findMobileModelSpec(activeModel);
+  const cachedMobileSet = new Set(getSavedCachedModelIds());
+  const filteredMobileModels = MOBILE_OFFLINE_MODELS.filter(
+    (m) =>
+      !q ||
+      m.label.toLowerCase().includes(q) ||
+      m.family.toLowerCase().includes(q) ||
+      m.category.toLowerCase().includes(q) ||
+      m.description.toLowerCase().includes(q)
+  );
+  const displayLabel = activeProfile
+    ? activeProfile.name
+    : activeDeviceSpec
+      ? activeDeviceSpec.label
+      : activeModel || "ZOONIE Auto";
+  const isInstantReady =
+    Boolean(activeProfile) || installedNames.has(activeModel) || cachedMobileSet.has(activeModel);
 
   return (
     <div ref={containerRef} className="relative">
@@ -213,6 +230,61 @@ export function ModelPicker({
                       )}
                     </button>
                   ))}
+                </div>
+              </div>
+            )}
+
+            {/* Section 2B: On-Device Mobile & Browser Offline Models (WebGPU / WASM — 100% Free & Offline!) */}
+            {filteredMobileModels.length > 0 && (
+              <div>
+                <p className="px-2.5 pb-1 text-[10px] font-semibold uppercase tracking-widest text-[#8b91a0] flex items-center gap-1">
+                  <Smartphone className="h-3 w-3 text-emerald-500" />
+                  On-Device Phone &amp; Browser Models (Free Offline)
+                </p>
+                <div className="space-y-0.5">
+                  {filteredMobileModels.map((m) => {
+                    const isCached = cachedMobileSet.has(m.id);
+                    return (
+                      <button
+                        key={m.id}
+                        type="button"
+                        onClick={() => {
+                          onSelect(m.id);
+                          setOpen(false);
+                        }}
+                        className={`flex w-full items-center justify-between gap-2 rounded-xl px-2.5 py-2 text-left transition cursor-pointer ${
+                          activeModel === m.id
+                            ? "bg-[#5b5ce6]/12"
+                            : "hover:bg-[#f3f4f6] dark:hover:bg-white/6"
+                        }`}
+                      >
+                        <div className="min-w-0">
+                          <div className="flex items-center gap-1.5">
+                            <span className="text-xs font-semibold truncate">{m.label}</span>
+                            <span className="rounded bg-emerald-500/10 px-1.5 py-0.5 text-[9px] font-semibold text-emerald-700 dark:text-emerald-300">
+                              {m.sizeLabel}
+                            </span>
+                          </div>
+                          <p className="text-[11px] text-[#5a5f6d] dark:text-[#9ca3af] truncate">
+                            {m.description}
+                          </p>
+                        </div>
+                        {activeModel === m.id ? (
+                          <Check className="h-4 w-4 shrink-0 text-[#5b5ce6]" />
+                        ) : (
+                          <span
+                            className={`shrink-0 rounded-full px-2 py-0.5 text-[10px] font-semibold ${
+                              isCached
+                                ? "bg-emerald-500/15 text-emerald-700 dark:text-emerald-300"
+                                : "bg-[#5b5ce6]/10 text-[#5b5ce6]"
+                            }`}
+                          >
+                            {isCached ? "Offline Ready" : "On-Device"}
+                          </span>
+                        )}
+                      </button>
+                    );
+                  })}
                 </div>
               </div>
             )}

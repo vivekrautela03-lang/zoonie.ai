@@ -36,6 +36,14 @@ import { MarkdownRenderer } from "./MarkdownRenderer";
 import { InlineCodeCanvas, InlineMediaCard } from "./InlineArtifacts";
 import { ModelPicker } from "./ModelPicker";
 import { apiFetch, buildChatWsUrl, isLocalBackend, streamSSE } from "@/lib/api";
+import {
+  MOBILE_OFFLINE_MODELS,
+  generateOfflineSvgDataUrl,
+  getPreferredMobileModelId,
+  isDeviceModelId,
+  streamMobileChat,
+} from "@/lib/mobileLocalAI";
+import { appendOfflineMessage, saveOfflineConversation } from "@/lib/offlineStore";
 import type {
   ActiveSection,
   CatalogModel,
@@ -307,6 +315,194 @@ export function ChatWorkspace({
     };
   }, []);
 
+  const runOnDeviceMobileChat = async (
+    conv: ConversationItem,
+    content: string,
+    modeToUse: string,
+    action: "send" | "regenerate" | "continue"
+  ) => {
+    sseAbortRef.current?.abort();
+    const ctrl = new AbortController();
+    sseAbortRef.current = ctrl;
+
+    const chosenDeviceModel =
+      isDeviceModelId(activeModel)
+        ? activeModel
+        : modeToUse === "code"
+          ? "device:Qwen2.5-Coder-1.5B-Instruct-q4f16_1-MLC"
+          : getPreferredMobileModelId() || MOBILE_OFFLINE_MODELS[0].id;
+
+    const nowIso = new Date().toISOString();
+    if (action === "send") {
+      const userMsg: ChatMessage = {
+        id: `u_${Date.now()}`,
+        conversation_id: conv.id,
+        role: "user",
+        content,
+        model_name: null,
+        tokens_generated: 0,
+        latency_ms: 0,
+        metadata: { mode: modeToUse },
+        created_at: nowIso,
+        updated_at: nowIso,
+      };
+      appendOfflineMessage(conv.id, userMsg);
+      saveOfflineConversation({ ...conv, title: conv.title === "New chat" ? content.slice(0, 60) : conv.title, updated_at: nowIso });
+      onMessagesChange((prev) => [...prev, userMsg]);
+    }
+
+    // Offline Image SVG generation on mobile when internet is off
+    const isImageReq =
+      modeToUse === "image" ||
+      /^(?:\/image\b|(?:generate|create|draw|make)\s+(?:me\s+)?(?:an?\s+)?(?:image|picture|photo|artwork)\b)/i.test(content);
+    if (isImageReq && action === "send" && !navigator.onLine) {
+      const cleanPrompt = content.replace(/^\/image\s+/i, "").trim() || content;
+      const svgUrl = generateOfflineSvgDataUrl(cleanPrompt);
+      const aMsg: ChatMessage = {
+        id: `a_${Date.now()}`,
+        conversation_id: conv.id,
+        role: "assistant",
+        content: `Created offline on your device for: **${cleanPrompt}**`,
+        model_name: "ZOONIE Offline Canvas",
+        tokens_generated: 0,
+        latency_ms: 60,
+        metadata: {
+          media: {
+            kind: "image",
+            item: {
+              id: `svg_${Date.now()}`,
+              filename: "zoonie_offline.svg",
+              prompt: cleanPrompt,
+              engine: "ZOONIE Offline Device Art",
+              width: 800,
+              height: 800,
+              url: svgUrl,
+            },
+          },
+        },
+        created_at: new Date().toISOString(),
+        updated_at: new Date().toISOString(),
+      };
+      appendOfflineMessage(conv.id, aMsg);
+      onMessagesChange((prev) => [...prev, aMsg]);
+      return;
+    }
+
+    setStreaming(true);
+    setStatusText("Preparing on-device offline model...");
+    setStreamingContent("");
+    setStreamingThinking("");
+    setStreamingThinkingMs(0);
+    setLiveTokens(0);
+    setChatError(null);
+
+    let full = "";
+    let thinkingBuf = "";
+    let inThink = false;
+    const thinkStart = performance.now();
+
+    try {
+      const historyMsgs: Array<{ role: "system" | "user" | "assistant"; content: string }> = [
+        {
+          role: "system",
+          content:
+            modeToUse === "code"
+              ? "You are ZOONIE running 100% offline on the user's device. Write clean, complete, runnable code in fenced code blocks."
+              : "You are ZOONIE, a helpful, clear, warm personal AI assistant running 100% offline on the user's device. Be direct, natural, and concise.",
+        },
+        ...messages.slice(-8).map((m) => ({ role: m.role as "user" | "assistant", content: m.content })),
+      ];
+      if (action === "continue") {
+        historyMsgs.push({ role: "user", content: "Continue directly from where you left off." });
+      } else {
+        historyMsgs.push({ role: "user", content });
+      }
+
+      const res = await streamMobileChat(historyMsgs, {
+        modelId: chosenDeviceModel,
+        temperature: modeToUse === "code" ? 0.25 : 0.65,
+        maxTokens: 768,
+        signal: ctrl.signal,
+        onLoadProgress: (info) => {
+          setStatusText(`${info.text} (${info.percent}%)`);
+        },
+        onToken: (delta, toks) => {
+          setStatusText("");
+          setLiveTokens(toks);
+          let rem = delta;
+          while (rem) {
+            if (!inThink) {
+              const iOpen = rem.indexOf("<think>");
+              if (iOpen !== -1) {
+                const before = rem.slice(0, iOpen);
+                if (before) {
+                  full += before;
+                  setStreamingContent(full);
+                }
+                inThink = true;
+                rem = rem.slice(iOpen + 7);
+              } else {
+                full += rem;
+                setStreamingContent(full);
+                rem = "";
+              }
+            } else {
+              const iClose = rem.indexOf("</think>");
+              if (iClose !== -1) {
+                thinkingBuf += rem.slice(0, iClose);
+                setStreamingThinking(thinkingBuf);
+                setStreamingThinkingMs(Math.round(performance.now() - thinkStart));
+                inThink = false;
+                rem = rem.slice(iClose + 8);
+              } else {
+                thinkingBuf += rem;
+                setStreamingThinking(thinkingBuf);
+                setStreamingThinkingMs(Math.round(performance.now() - thinkStart));
+                rem = "";
+              }
+            }
+          }
+        },
+      });
+
+      const finalText = (full || res.content).trim() || "Done.";
+      const aMsg: ChatMessage = {
+        id: `a_${Date.now()}`,
+        conversation_id: conv.id,
+        role: "assistant",
+        content: finalText,
+        model_name: `${res.model.replace("device:", "")} (Offline Device)`,
+        tokens_generated: res.tokens,
+        latency_ms: res.latencyMs,
+        metadata: {
+          tokens_per_second: res.tokensPerSecond,
+          thinking: thinkingBuf.trim() || undefined,
+          thinking_ms: thinkingBuf.trim() ? Math.round(performance.now() - thinkStart) : undefined,
+        },
+        created_at: new Date().toISOString(),
+        updated_at: new Date().toISOString(),
+      };
+      appendOfflineMessage(conv.id, aMsg);
+      onMessagesChange((prev) => [...prev, aMsg]);
+      void onRefreshConversations();
+    } catch (err) {
+      if ((err as Error)?.name !== "AbortError") {
+        setChatError({
+          text:
+            err instanceof Error
+              ? err.message
+              : "On-device offline model could not start. Try SmolLM2 360M (Phone Fast) in Models.",
+        });
+      }
+    } finally {
+      setStreaming(false);
+      setStatusText("");
+      setStreamingContent("");
+      setStreamingThinking("");
+      if (sseAbortRef.current === ctrl) sseAbortRef.current = null;
+    }
+  };
+
   const handleSend = async (
     overrideText?: string,
     overrideMode?: "auto" | "code" | "image" | "video",
@@ -320,22 +516,39 @@ export function ChatWorkspace({
 
     try {
       const conv = conversation || (await onEnsureConversation(content.slice(0, 60)));
-      const payload = {
-        type: "send",
-        action: "send",
-        conversation_id: conv.id,
-        content,
-        model: activeModel,
-        mode: modeToUse,
-        web_enabled: webEnabled,
-        file_ids: attachedFiles.map((f) => f.id),
-        image_filenames: extraImageFilenames || [],
-      };
-      if (isLocalBackend()) {
+      const useOnDevice =
+        isDeviceModelId(activeModel) ||
+        (!isLocalBackend() && (typeof navigator !== "undefined" && !navigator.onLine)) ||
+        (!isLocalBackend() && !webEnabled);
+
+      if (useOnDevice) {
+        void runOnDeviceMobileChat(conv, content, modeToUse, "send");
+      } else if (isLocalBackend()) {
         const ws = await getSocket();
-        ws.send(JSON.stringify(payload));
+        ws.send(
+          JSON.stringify({
+            type: "send",
+            conversation_id: conv.id,
+            content,
+            model: activeModel,
+            mode: modeToUse,
+            web_enabled: webEnabled,
+            file_ids: attachedFiles.map((f) => f.id),
+            image_filenames: extraImageFilenames || [],
+          })
+        );
       } else {
-        void runLiveSSE(payload);
+        void runLiveSSE({
+          type: "send",
+          action: "send",
+          conversation_id: conv.id,
+          content,
+          model: activeModel,
+          mode: modeToUse,
+          web_enabled: webEnabled,
+          file_ids: attachedFiles.map((f) => f.id),
+          image_filenames: extraImageFilenames || [],
+        });
       }
       setAttachedFiles([]);
       if (modeToUse !== "auto") setChatMode("auto");

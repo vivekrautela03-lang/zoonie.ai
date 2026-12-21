@@ -1,3 +1,12 @@
+import {
+  deleteOfflineConversation,
+  getOfflineMessages,
+  getOrCreateOfflineUser,
+  listOfflineConversations,
+  saveOfflineConversation,
+} from "@/lib/offlineStore";
+import { MOBILE_OFFLINE_MODELS, getSavedCachedModelIds } from "@/lib/mobileLocalAI";
+
 export function getApiBase(): string {
   if (process.env.NEXT_PUBLIC_ZOONIE_API) {
     return process.env.NEXT_PUBLIC_ZOONIE_API;
@@ -85,10 +94,17 @@ export async function apiFetch<T = unknown>(
       credentials: "include",
     });
   } catch {
+    // True Airplane-Mode / Offline Mobile PWA fallback when running without local FastAPI server!
+    if (!isLocalBackend()) {
+      const offlineResult = handleOfflineClientFallback(path, options);
+      if (offlineResult !== undefined) {
+        return offlineResult as T;
+      }
+    }
     throw new ApiError(
       base
         ? `Cannot reach local ZOONIE backend on ${base}. Ensure the backend service is running.`
-        : "Cannot reach ZOONIE server right now. Please check your connection and try again.",
+        : "You appear to be offline. Load any On-Device Mobile Model in Models to chat completely offline.",
       0
     );
   }
@@ -180,4 +196,94 @@ export function buildChatWsUrl(): string {
   const token = getStoredToken();
   const qs = token ? `?token=${encodeURIComponent(token)}` : "";
   return `${wsBase}/ws/chat${qs}`;
+}
+
+function handleOfflineClientFallback(path: string, options: RequestInit): unknown {
+  const method = (options.method || "GET").toUpperCase();
+  const cleanPath = path.split("?")[0];
+
+  if (cleanPath === "/api/system/connectivity") {
+    return { internet_online: false, runtime: "on-device-offline" };
+  }
+  if (cleanPath === "/api/auth/guest" || cleanPath === "/api/auth/me") {
+    const user = getOrCreateOfflineUser();
+    return { user, token: "offline-device-session" };
+  }
+  if (cleanPath === "/api/conversations" && method === "GET") {
+    return { conversations: listOfflineConversations() };
+  }
+  if (cleanPath === "/api/conversations" && method === "POST") {
+    let body: Record<string, unknown> = {};
+    try {
+      body = typeof options.body === "string" ? JSON.parse(options.body) : {};
+    } catch {
+      body = {};
+    }
+    const ts = new Date().toISOString();
+    const conv = {
+      id: `off_${Math.random().toString(36).slice(2, 10)}`,
+      title: String(body.title || "New offline chat"),
+      project_id: null,
+      model_name: String(body.model_name || MOBILE_OFFLINE_MODELS[0].id),
+      is_pinned: false,
+      is_archived: false,
+      date_bucket: "Today",
+      created_at: ts,
+      updated_at: ts,
+    };
+    saveOfflineConversation(conv);
+    return { conversation: conv };
+  }
+  if (cleanPath.startsWith("/api/conversations/")) {
+    const cid = cleanPath.replace("/api/conversations/", "");
+    if (method === "DELETE") {
+      deleteOfflineConversation(cid);
+      return { ok: true };
+    }
+    const conv = listOfflineConversations().find((c) => c.id === cid) || {
+      id: cid,
+      title: "Offline chat",
+      project_id: null,
+      model_name: MOBILE_OFFLINE_MODELS[0].id,
+      is_pinned: false,
+      is_archived: false,
+      date_bucket: "Today",
+      created_at: new Date().toISOString(),
+      updated_at: new Date().toISOString(),
+    };
+    return { conversation: conv, messages: getOfflineMessages(cid) };
+  }
+  if (cleanPath === "/api/models") {
+    const cached = new Set(getSavedCachedModelIds());
+    return {
+      runtime: { running: true, version: "On-Device Offline AI", url: "device://local" },
+      profiles: [
+        { id: "zoonie:auto", name: "ZOONIE Offline Auto", subtitle: "Runs directly on your phone GPU/CPU", category: "On-Device", mode: "auto", temperature: 0.65 },
+      ],
+      installed: MOBILE_OFFLINE_MODELS.filter((m) => cached.has(m.id)).map((m) => ({
+        name: m.id,
+        family: m.family,
+        parameter_size: m.sizeLabel,
+        quantization: "Q4",
+        size_bytes: 0,
+        context_length: 4096,
+        digest: "device-cache",
+        modified_at: new Date().toISOString(),
+        is_installed: true,
+        is_embedding_model: false,
+        runtime_status: "cached offline",
+        ram_gb: m.ramGb,
+      })),
+      available: [],
+      preferences: { default_model: MOBILE_OFFLINE_MODELS[0].id, embedding_model: null, temperature: 0.65, top_p: 0.9, max_tokens: 768, context_length: 4096, system_prompt: "" },
+    };
+  }
+  if (cleanPath === "/api/voice/status") {
+    return {
+      stt: { engine: "browser-live-speech", available: true, whisper_installed: false, browser_fallback: true, setup_hint: null },
+      tts: { engine: "browser-speech", binary_found: true, voices: [], available: false, voices_dir: "", setup_hint: null },
+      offline_only: true,
+    };
+  }
+  return undefined;
 }
