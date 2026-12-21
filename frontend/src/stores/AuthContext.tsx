@@ -44,14 +44,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
   }, []);
 
   useEffect(() => {
-    // Skip local 127.0.0.1 session probe on public hosted HTTPS sites (like Vercel) so there are zero mixed-content console errors
-    const isLocalHost =
-      typeof window !== "undefined" &&
-      (window.location.hostname === "localhost" || window.location.hostname === "127.0.0.1");
-    if (!isLocalHost && !process.env.NEXT_PUBLIC_API_BASE) {
-      setLoading(false);
-      return;
-    }
+    // Hydrate session on both local FastAPI backend and live Vercel API backend
     if (getStoredToken()) {
       void refreshUser();
     } else {

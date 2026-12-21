@@ -35,7 +35,7 @@ import { ZoonieLogo } from "@/components/ZoonieLogo";
 import { MarkdownRenderer } from "./MarkdownRenderer";
 import { InlineCodeCanvas, InlineMediaCard } from "./InlineArtifacts";
 import { ModelPicker } from "./ModelPicker";
-import { apiFetch, buildChatWsUrl } from "@/lib/api";
+import { apiFetch, buildChatWsUrl, isLocalBackend, streamSSE } from "@/lib/api";
 import type {
   ActiveSection,
   CatalogModel,
@@ -155,6 +155,7 @@ export function ChatWorkspace({
   const audioChunksRef = useRef<Blob[]>([]);
 
   const wsRef = useRef<WebSocket | null>(null);
+  const sseAbortRef = useRef<AbortController | null>(null);
   const bottomRef = useRef<HTMLDivElement | null>(null);
   const fileInputRef = useRef<HTMLInputElement | null>(null);
   const imageInputRef = useRef<HTMLInputElement | null>(null);
@@ -197,7 +198,59 @@ export function ChatWorkspace({
     bottomRef.current?.scrollIntoView({ behavior: "smooth" });
   }, [messages, streamingContent]);
 
-  // Persistent WebSocket lifecycle
+  // Unified event handler for both Local WebSocket and Vercel Live SSE
+  const handleStreamEvent = (data: Record<string, unknown>) => {
+    if (data.type === "user_message" && data.message) {
+      onMessagesChange((prev) => [...prev, data.message as ChatMessage]);
+      void onRefreshConversations();
+    } else if (data.type === "start") {
+      setStreaming(true);
+      setStatusText(String(data.status_text || ""));
+      setStreamingThinking("");
+      setStreamingThinkingMs(0);
+      setStreamingContent("");
+      setStreamingSources((data.sources as RagSource[]) || []);
+      setStreamingWebSources((data.web_sources as WebSource[]) || []);
+      setStreamingMemories((data.memories as Array<{ id: string; title: string; category: string }>) || []);
+      setLiveTokens(0);
+      setChatError(null);
+    } else if (data.type === "status") {
+      setStatusText(String(data.status_text || ""));
+    } else if (data.type === "thinking") {
+      setStreamingThinking((prev) => prev + String(data.delta || ""));
+      if (typeof data.thinking_ms === "number") {
+        setStreamingThinkingMs(data.thinking_ms);
+      }
+    } else if (data.type === "token") {
+      setStreamingContent((prev) => prev + String(data.delta || ""));
+      setLiveTokens(Number(data.tokens || 0));
+    } else if (data.type === "done") {
+      setStreaming(false);
+      setStatusText("");
+      setStreamingThinking("");
+      setStreamingThinkingMs(0);
+      setStreamingContent("");
+      if (data.message) {
+        const msg = data.message as ChatMessage;
+        onMessagesChange((prev) => {
+          const idx = prev.findIndex((m) => m.id === msg.id);
+          if (idx >= 0) {
+            const copy = [...prev];
+            copy[idx] = msg;
+            return copy;
+          }
+          return [...prev, msg];
+        });
+      }
+      void onRefreshConversations();
+    } else if (data.type === "error") {
+      setStreaming(false);
+      setStreamingContent("");
+      setChatError({ code: data.code ? String(data.code) : undefined, text: String(data.error || "Inference failed.") });
+    }
+  };
+
+  // Persistent WebSocket lifecycle (used for local FastAPI backend)
   const getSocket = async (): Promise<WebSocket> => {
     if (wsRef.current && wsRef.current.readyState === WebSocket.OPEN) {
       return wsRef.current;
@@ -211,54 +264,7 @@ export function ChatWorkspace({
       ws.onerror = () => reject(new Error("WebSocket connection to local backend failed."));
       ws.onmessage = (evt) => {
         try {
-          const data = JSON.parse(evt.data);
-          if (data.type === "user_message" && data.message) {
-            onMessagesChange((prev) => [...prev, data.message]);
-            void onRefreshConversations();
-          } else if (data.type === "start") {
-            setStreaming(true);
-            setStatusText(data.status_text || "");
-            setStreamingThinking("");
-            setStreamingThinkingMs(0);
-            setStreamingContent("");
-            setStreamingSources(data.sources || []);
-            setStreamingWebSources(data.web_sources || []);
-            setStreamingMemories(data.memories || []);
-            setLiveTokens(0);
-            setChatError(null);
-          } else if (data.type === "status") {
-            setStatusText(data.status_text || "");
-          } else if (data.type === "thinking") {
-            setStreamingThinking((prev) => prev + (data.delta || ""));
-            if (typeof data.thinking_ms === "number") {
-              setStreamingThinkingMs(data.thinking_ms);
-            }
-          } else if (data.type === "token") {
-            setStreamingContent((prev) => prev + (data.delta || ""));
-            setLiveTokens(data.tokens || 0);
-          } else if (data.type === "done") {
-            setStreaming(false);
-            setStatusText("");
-            setStreamingThinking("");
-            setStreamingThinkingMs(0);
-            setStreamingContent("");
-            if (data.message) {
-              onMessagesChange((prev) => {
-                const idx = prev.findIndex((m) => m.id === data.message.id);
-                if (idx >= 0) {
-                  const copy = [...prev];
-                  copy[idx] = data.message;
-                  return copy;
-                }
-                return [...prev, data.message];
-              });
-            }
-            void onRefreshConversations();
-          } else if (data.type === "error") {
-            setStreaming(false);
-            setStreamingContent("");
-            setChatError({ code: data.code, text: data.error || "Inference failed." });
-          }
+          handleStreamEvent(JSON.parse(evt.data));
         } catch {
           // ignore parse errors
         }
@@ -270,9 +276,34 @@ export function ChatWorkspace({
     });
   };
 
+  const runLiveSSE = async (payload: Record<string, unknown>) => {
+    sseAbortRef.current?.abort();
+    const ctrl = new AbortController();
+    sseAbortRef.current = ctrl;
+    try {
+      await streamSSE(
+        "/api/chat/stream",
+        {
+          ...payload,
+          history: messages.slice(-12).map((m) => ({ role: m.role, content: m.content })),
+        },
+        handleStreamEvent,
+        ctrl.signal
+      );
+    } catch (err) {
+      if ((err as Error)?.name !== "AbortError") {
+        setStreaming(false);
+        setChatError({ text: err instanceof Error ? err.message : "Live chat stream failed." });
+      }
+    } finally {
+      if (sseAbortRef.current === ctrl) sseAbortRef.current = null;
+    }
+  };
+
   useEffect(() => {
     return () => {
       wsRef.current?.close();
+      sseAbortRef.current?.abort();
     };
   }, []);
 
@@ -289,29 +320,38 @@ export function ChatWorkspace({
 
     try {
       const conv = conversation || (await onEnsureConversation(content.slice(0, 60)));
-      const ws = await getSocket();
-      ws.send(
-        JSON.stringify({
-          type: "send",
-          conversation_id: conv.id,
-          content,
-          model: activeModel,
-          mode: modeToUse,
-          web_enabled: webEnabled,
-          file_ids: attachedFiles.map((f) => f.id),
-          image_filenames: extraImageFilenames || [],
-        })
-      );
+      const payload = {
+        type: "send",
+        action: "send",
+        conversation_id: conv.id,
+        content,
+        model: activeModel,
+        mode: modeToUse,
+        web_enabled: webEnabled,
+        file_ids: attachedFiles.map((f) => f.id),
+        image_filenames: extraImageFilenames || [],
+      };
+      if (isLocalBackend()) {
+        const ws = await getSocket();
+        ws.send(JSON.stringify(payload));
+      } else {
+        void runLiveSSE(payload);
+      }
       setAttachedFiles([]);
       if (modeToUse !== "auto") setChatMode("auto");
     } catch (err) {
       setChatError({
-        text: err instanceof Error ? err.message : "Unable to send message to local backend.",
+        text: err instanceof Error ? err.message : "Unable to send message to backend.",
       });
     }
   };
 
   const handleStop = () => {
+    if (sseAbortRef.current) {
+      sseAbortRef.current.abort();
+      sseAbortRef.current = null;
+      setStreaming(false);
+    }
     if (wsRef.current && wsRef.current.readyState === WebSocket.OPEN) {
       wsRef.current.send(JSON.stringify({ type: "stop" }));
     }
@@ -321,21 +361,19 @@ export function ChatWorkspace({
     if (!conversation || streaming) return;
     setChatError(null);
     try {
-      const ws = await getSocket();
-      // Optimistically remove last assistant message from view
       onMessagesChange((prev) => {
         if (prev.length && prev[prev.length - 1].role === "assistant") {
           return prev.slice(0, -1);
         }
         return prev;
       });
-      ws.send(
-        JSON.stringify({
-          type: "regenerate",
-          conversation_id: conversation.id,
-          model: activeModel,
-        })
-      );
+      const lastUser = [...messages].reverse().find((m) => m.role === "user")?.content || "";
+      if (isLocalBackend()) {
+        const ws = await getSocket();
+        ws.send(JSON.stringify({ type: "regenerate", conversation_id: conversation.id, model: activeModel }));
+      } else {
+        void runLiveSSE({ action: "regenerate", conversation_id: conversation.id, content: lastUser, model: activeModel, web_enabled: webEnabled });
+      }
     } catch (err) {
       setChatError({ text: err instanceof Error ? err.message : "Regenerate failed." });
     }
@@ -345,14 +383,12 @@ export function ChatWorkspace({
     if (!conversation || streaming) return;
     setChatError(null);
     try {
-      const ws = await getSocket();
-      ws.send(
-        JSON.stringify({
-          type: "continue",
-          conversation_id: conversation.id,
-          model: activeModel,
-        })
-      );
+      if (isLocalBackend()) {
+        const ws = await getSocket();
+        ws.send(JSON.stringify({ type: "continue", conversation_id: conversation.id, model: activeModel }));
+      } else {
+        void runLiveSSE({ action: "continue", conversation_id: conversation.id, content: "Continue", model: activeModel, web_enabled: webEnabled });
+      }
     } catch (err) {
       setChatError({ text: err instanceof Error ? err.message : "Continue failed." });
     }

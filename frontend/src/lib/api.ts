@@ -1,7 +1,28 @@
-export const API_BASE =
-  process.env.NEXT_PUBLIC_ZOONIE_API || "http://127.0.0.1:8765";
+export function getApiBase(): string {
+  if (process.env.NEXT_PUBLIC_ZOONIE_API) {
+    return process.env.NEXT_PUBLIC_ZOONIE_API;
+  }
+  if (typeof window !== "undefined") {
+    const h = window.location.hostname;
+    if (h === "localhost" || h === "127.0.0.1") {
+      return "http://127.0.0.1:8765";
+    }
+    // On live hosted domains (e.g. https://zoonieai.vercel.app), use same-origin Vercel API backend
+    return "";
+  }
+  return "http://127.0.0.1:8765";
+}
 
-export const WS_BASE = API_BASE.replace(/^http/, "ws");
+export function isLocalBackend(): boolean {
+  const base = getApiBase();
+  return base.startsWith("http://127.0.0.1") || base.startsWith("http://localhost");
+}
+
+// Backward-compatible constant (evaluated on client load; prefer getApiBase() for dynamic calls)
+export const API_BASE =
+  typeof window !== "undefined" ? getApiBase() : process.env.NEXT_PUBLIC_ZOONIE_API || "http://127.0.0.1:8765";
+
+export const WS_BASE = API_BASE ? API_BASE.replace(/^http/, "ws") : "";
 
 const TOKEN_KEY = "zoonie_session_token";
 
@@ -42,6 +63,7 @@ export async function apiFetch<T = unknown>(
   path: string,
   options: RequestInit = {}
 ): Promise<T> {
+  const base = getApiBase();
   const token = getStoredToken();
   const headers = new Headers(options.headers || {});
   if (token && !headers.has("Authorization")) {
@@ -57,14 +79,16 @@ export async function apiFetch<T = unknown>(
 
   let res: Response;
   try {
-    res = await fetch(`${API_BASE}${path}`, {
+    res = await fetch(`${base}${path}`, {
       ...options,
       headers,
       credentials: "include",
     });
   } catch {
     throw new ApiError(
-      "Cannot reach local ZOONIE backend on 127.0.0.1:8765. Ensure the backend service is running.",
+      base
+        ? `Cannot reach local ZOONIE backend on ${base}. Ensure the backend service is running.`
+        : "Cannot reach ZOONIE server right now. Please check your connection and try again.",
       0
     );
   }
@@ -95,6 +119,7 @@ export async function streamSSE(
   onEvent: (data: Record<string, unknown>) => void,
   signal?: AbortSignal
 ): Promise<void> {
+  const base = getApiBase();
   const token = getStoredToken();
   const headers: Record<string, string> = {
     "Content-Type": "application/json",
@@ -103,7 +128,7 @@ export async function streamSSE(
     headers["Authorization"] = `Bearer ${token}`;
   }
 
-  const res = await fetch(`${API_BASE}${path}`, {
+  const res = await fetch(`${base}${path}`, {
     method: "POST",
     headers,
     credentials: "include",
@@ -150,7 +175,9 @@ export async function streamSSE(
 }
 
 export function buildChatWsUrl(): string {
+  const base = getApiBase();
+  const wsBase = base.replace(/^http/, "ws");
   const token = getStoredToken();
   const qs = token ? `?token=${encodeURIComponent(token)}` : "";
-  return `${WS_BASE}/ws/chat${qs}`;
+  return `${wsBase}/ws/chat${qs}`;
 }

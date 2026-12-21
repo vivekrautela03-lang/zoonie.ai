@@ -15,12 +15,13 @@ import {
   Sparkles,
   Terminal,
 } from "lucide-react";
-import { API_BASE, apiFetch, getStoredToken } from "@/lib/api";
+import { apiFetch, getApiBase, getStoredToken } from "@/lib/api";
 import type { ChatCodeCanvas, ChatMediaArtifact } from "@/lib/types";
 
 function authedMediaUrl(url: string): string {
+  if (/^https?:\/\//i.test(url)) return url;
   const tok = getStoredToken();
-  return `${API_BASE}${url}${tok ? `?token=${encodeURIComponent(tok)}` : ""}`;
+  return `${getApiBase()}${url}${tok ? `?token=${encodeURIComponent(tok)}` : ""}`;
 }
 
 export function InlineMediaCard({
