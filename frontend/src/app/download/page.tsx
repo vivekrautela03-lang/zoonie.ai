@@ -416,9 +416,9 @@ export default function DownloadWebsitePage() {
 
   return (
     <div className="min-h-screen bg-[#faf8f5] dark:bg-[#111113] text-[#141413] dark:text-[#f2f1ed] transition-colors">
-      {/* Editorial Top Bar */}
-      <header className="sticky top-0 z-30 border-b border-[#e9e6df] dark:border-white/10 bg-[#faf8f5]/85 dark:bg-[#111113]/85 backdrop-blur-md">
-        <div className="mx-auto flex h-16 max-w-6xl items-center justify-between px-6">
+      {/* Editorial Top Bar (with safe-area notch clearance for phones) */}
+      <header className="sticky top-0 z-30 border-b border-[#e9e6df] dark:border-white/10 bg-[#faf8f5]/90 dark:bg-[#111113]/90 backdrop-blur-md pt-[env(safe-area-inset-top)]">
+        <div className="mx-auto flex h-14 sm:h-16 max-w-6xl items-center justify-between px-4 sm:px-6">
           <Link href="/download" className="flex items-center gap-2.5 group">
             <ZoonieLogo variant="mark" className="h-6 w-auto transition-transform group-hover:scale-105" />
             <span className="text-[15px] font-semibold tracking-[0.18em]">ZOONIE</span>

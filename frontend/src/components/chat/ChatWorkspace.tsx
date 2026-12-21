@@ -1001,8 +1001,8 @@ export function ChatWorkspace({
 
   return (
     <div className="relative flex h-full flex-col bg-[#f8f9fc] dark:bg-[#0f1015]">
-      {/* Clean Minimal Chat Header (Model selector now lives down in the Chat Composer!) */}
-      <div className="relative z-20 flex items-center justify-between gap-3 px-5 py-3 bg-white/75 dark:bg-[#13151c]/75 backdrop-blur-md border-b border-[#e5e7eb]/80 dark:border-white/8">
+      {/* Desktop Chat Header (hidden on mobile < md so there is ONLY ONE sleek ChatGPT-style top bar!) */}
+      <div className="hidden md:flex relative z-20 items-center justify-between gap-3 px-5 py-3 bg-white/75 dark:bg-[#13151c]/75 backdrop-blur-md border-b border-[#e5e7eb]/80 dark:border-white/8">
         <div className="min-w-0 flex items-center gap-2.5">
           <h2 className="truncate text-sm font-semibold text-[#111217] dark:text-[#f3f4f6]">
             {conversation?.title || "New Chat"}
@@ -1076,8 +1076,33 @@ export function ChatWorkspace({
       </div>
 
       {/* Main Message Feed */}
-      <div className="flex-1 overflow-y-auto px-4 py-6 sm:px-6">
-        <div className="mx-auto max-w-3xl space-y-6">
+      <div className="flex-1 min-h-0 overflow-y-auto px-3.5 py-4 sm:px-6 sm:py-6">
+        <div className="mx-auto max-w-3xl space-y-5 sm:space-y-6">
+          {/* Compact Mobile-Only Offline AI Ready / Download Pill (only shown when offline or downloading, zero extra header bar!) */}
+          {!isLocalBackend() && (internetOnline === false || cachingOfflinePct !== null || cachedOfflineCount === 0) && (
+            <div className="flex items-center justify-center md:hidden">
+              {cachingOfflinePct !== null ? (
+                <span className="inline-flex items-center gap-1.5 rounded-full border border-[#5b5ce6]/35 bg-[#5b5ce6]/10 px-3 py-1 text-[11px] font-medium text-[#5b5ce6]">
+                  <Loader2 className="h-3 w-3 animate-spin" />
+                  <span>Caching Offline AI {cachingOfflinePct}%</span>
+                </span>
+              ) : internetOnline === false ? (
+                <span className="inline-flex items-center gap-1.5 rounded-full border border-amber-500/35 bg-amber-500/10 px-3 py-1 text-[11px] font-medium text-amber-800 dark:text-amber-200">
+                  <WifiOff className="h-3 w-3 text-amber-500" />
+                  <span>{cachedOfflineCount > 0 ? "Offline Mode · Neural AI Ready" : "Offline Mode"}</span>
+                </span>
+              ) : (
+                <button
+                  type="button"
+                  onClick={() => void handleEnableOfflineAI()}
+                  className="inline-flex items-center gap-1.5 rounded-full border border-[#5b5ce6]/30 bg-white dark:bg-[#171921] px-3 py-1 text-[11px] font-medium text-[#5b5ce6] shadow-2xs active:scale-95 transition cursor-pointer"
+                >
+                  <Download className="h-3 w-3" />
+                  <span>Download Offline AI (198 MB)</span>
+                </button>
+              )}
+            </div>
+          )}
           {messages.length === 0 && !streaming ? (
             <div className="relative flex flex-col items-center justify-center py-10 sm:py-14 text-center animate-zoonie-enter">
               <div
@@ -1498,7 +1523,7 @@ export function ChatWorkspace({
       </div>
 
       {/* Floating Elevated ChatGPT-style Composer with Bottom Model Picker + Upward Tasks Menu */}
-      <div className="relative z-30 px-4 pb-5 pt-2 sm:px-6 bg-gradient-to-t from-[#f8f9fc] via-[#f8f9fc] to-transparent dark:from-[#0f1015] dark:via-[#0f1015]">
+      <div className="relative shrink-0 z-30 px-3 pt-2 pb-[max(0.85rem,env(safe-area-inset-bottom))] sm:px-6 sm:pb-5 bg-gradient-to-t from-[#f8f9fc] via-[#f8f9fc] to-transparent dark:from-[#0f1015] dark:via-[#0f1015]">
         <div className="mx-auto max-w-3xl">
           {/* Attached document chips */}
           {attachedFiles.length > 0 && (

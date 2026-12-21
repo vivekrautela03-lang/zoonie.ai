@@ -389,7 +389,7 @@ export function ZoonieAppShell() {
   );
 
   return (
-    <div className="flex h-screen w-full overflow-hidden bg-[#f8f9fc] dark:bg-[#0f1015] text-[#111217] dark:text-[#f3f4f6]">
+    <div className="flex h-[100dvh] w-full overflow-hidden bg-[#f8f9fc] dark:bg-[#0f1015] text-[#111217] dark:text-[#f3f4f6]">
       {/* Mobile Sidebar Backdrop */}
       {sidebarOpen && (
         <div
@@ -400,7 +400,7 @@ export function ZoonieAppShell() {
 
       {/* LEFT SIDEBAR (Visible permanently on md+ >= 768px) */}
       <aside
-        className={`fixed inset-y-0 left-0 z-40 flex w-[264px] shrink-0 flex-col border-r border-[#e5e7eb]/90 dark:border-white/8 bg-white dark:bg-[#13151c] transition-transform duration-200 md:static md:translate-x-0 ${
+        className={`fixed inset-y-0 left-0 z-40 flex w-[272px] shrink-0 flex-col border-r border-[#e5e7eb]/90 dark:border-white/8 bg-white dark:bg-[#13151c] pt-[env(safe-area-inset-top)] pb-[env(safe-area-inset-bottom)] md:pt-0 md:pb-0 transition-transform duration-200 md:static md:translate-x-0 ${
           sidebarOpen ? "translate-x-0" : "-translate-x-full"
         }`}
       >
@@ -581,20 +581,45 @@ export function ZoonieAppShell() {
 
       {/* MAIN CONTENT VIEWPORT */}
       <div className="flex flex-1 flex-col min-w-0 overflow-hidden">
-        {/* Compact Mobile Topbar ONLY when < md */}
-        <div className="flex items-center justify-between border-b border-[#e5e7eb] dark:border-white/10 bg-white dark:bg-[#15171e] px-4 py-2.5 md:hidden">
+        {/* Single Clean ChatGPT-Style Mobile Header ONLY when < md (with safe-area notch clearance) */}
+        <header className="shrink-0 z-20 flex items-center justify-between gap-2 border-b border-[#e5e7eb]/80 dark:border-white/10 bg-white/95 dark:bg-[#13151c]/95 backdrop-blur-md px-3 pb-2.5 pt-[max(0.625rem,env(safe-area-inset-top))] md:hidden">
           <button
             type="button"
+            aria-label="Open menu"
             onClick={() => setSidebarOpen(true)}
-            className="rounded-lg p-1.5 hover:bg-[#f3f4f6] dark:hover:bg-white/8 cursor-pointer"
+            className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl text-[#111217] dark:text-[#f3f4f6] hover:bg-[#f3f4f6] dark:hover:bg-white/8 cursor-pointer"
           >
             <Menu className="h-5 w-5" />
           </button>
-          <span className="text-xs font-bold tracking-[0.2em]">ZOONIE</span>
-          <ThemeToggle className="!px-2 !py-1" />
-        </div>
 
-        <div className="flex-1 overflow-hidden">
+          <button
+            type="button"
+            onClick={() => setSection("chat")}
+            className="flex min-w-0 items-center gap-1.5 rounded-full px-2.5 py-1 hover:bg-[#f3f4f6] dark:hover:bg-white/6 transition cursor-pointer"
+          >
+            <ZoonieLogo variant="mark" className="h-4 w-auto shrink-0" />
+            <span className="truncate text-xs font-bold tracking-[0.16em]">
+              {section === "chat"
+                ? "ZOONIE"
+                : section.charAt(0).toUpperCase() + section.slice(1)}
+            </span>
+          </button>
+
+          <div className="flex shrink-0 items-center gap-1">
+            <button
+              type="button"
+              aria-label="New chat"
+              title="New chat"
+              onClick={() => void handleNewChat()}
+              className="flex h-9 w-9 items-center justify-center rounded-xl text-[#111217] dark:text-[#f3f4f6] hover:bg-[#f3f4f6] dark:hover:bg-white/8 cursor-pointer"
+            >
+              <MessageSquarePlus className="h-4.5 w-4.5" />
+            </button>
+            <ThemeToggle className="!h-9 !w-9 !px-0 !justify-center [&>span]:hidden" />
+          </div>
+        </header>
+
+        <div className="flex-1 min-h-0 overflow-hidden">
           {section === "chat" && (
             <ChatWorkspace
               conversation={activeConversation}
